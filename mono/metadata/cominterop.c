@@ -4898,8 +4898,10 @@ mono_marshal_safearray_from_array_impl (MonoArrayHandle rarray, guint32 vt, Mono
 		mono_error_set_execution_engine (error, "Failed to create SafeArray");
 		goto leave;
 	}
-	if (!bnd [0].cElements)
-		goto leave;
+	for (d = 0; d < dim; d++) {
+		if (!bnd [d].cElements)
+			goto leave;
+	}
 
 	MONO_STATIC_POINTER_INIT (MonoMethod, get_value)
 
@@ -5061,7 +5063,7 @@ mono_marshal_safearray_to_array_impl (gpointer safearray, MonoClass *aclass, gin
 			goto leave;
 		}
 		if (ubnd < lbnd) {
-			if (d != 0 || dim != 1 || ubnd != lbnd - 1) {
+			if (ubnd != lbnd - 1) {
 				mono_error_set_execution_engine (error, "Invalid SafeArray bounds for dimension %u", d);
 				goto leave;
 			}
@@ -5102,8 +5104,10 @@ mono_marshal_safearray_to_array_impl (gpointer safearray, MonoClass *aclass, gin
 			goto leave;
 	}
 
-	if (!sizes [0])
-		goto leave;
+	for (d = 0; d < dim; d++) {
+		if (!sizes [d])
+			goto leave;
+	}
 
 	MonoMethod* set_value = mono_get_Array_SetValueImpl ();
 

@@ -1085,6 +1085,28 @@ namespace MonoTests.System.Runtime.InteropServices
 		}
 
 		[Test]
+		public void TestEmptySafeArrayOutArguments ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("SAFEARRAY needs oleaut32");
+
+			foreach (var size in new int [][] { new int [] { 2, 0 }, new int [] { 0, 2 }, new int [] { 0, 0 } }) {
+				OutSafeArraysDelegate callback = delegate (IntPtr a, IntPtr b, out object [,] o, out int [] n) {
+					o = new object [size [0], size [1]];
+					n = new int [0];
+					return IntPtr.Zero;
+				};
+				object [,] objects;
+				int [] numbers;
+				CallCallback (callback, IntPtr.Zero, IntPtr.Zero, out objects, out numbers);
+				string message = size [0] + "x" + size [1];
+				Assert.AreEqual (size [0], objects.GetLength (0), message + " rows");
+				Assert.AreEqual (size [1], objects.GetLength (1), message + " columns");
+				Assert.AreEqual (0, numbers.Length, message + " numbers");
+			}
+		}
+
+		[Test]
 		public void TestSafeArrayOutArguments ()
 		{
 			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
