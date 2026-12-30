@@ -250,6 +250,8 @@ namespace System.Security.Cryptography.X509Certificates
 				var privateKey = PrivateKey;
 				if (privateKey != null)
 					pfx.AddPkcs8ShroudedKeyBag (privateKey, attrs);
+				else if (HasPrivateKey)
+					throw new PlatformNotSupportedException ("Only an RSA private key can be exported.");
 				return pfx.GetBytes ();
 			} finally {
 				pfx.Password = null;

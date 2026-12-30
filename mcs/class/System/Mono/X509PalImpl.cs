@@ -52,6 +52,13 @@ namespace Mono
 
 		public abstract X509Certificate2Impl Import (X509Certificate cert);
 
+		// Every certificate of a file, in the order of .NET Framework.
+		public virtual X509Certificate2Impl[] ImportCollection (
+			byte[] data, SafePasswordHandle password, X509KeyStorageFlags keyStorageFlags)
+		{
+			return new X509Certificate2Impl[] { Import (data, password, keyStorageFlags) ?? ImportFallback (data, password, keyStorageFlags) };
+		}
+
 		static byte[] PEM (string type, byte[] data)
 		{
 			string pem = Encoding.ASCII.GetString (data);
@@ -113,6 +120,10 @@ namespace Mono
 					// INTEGER / SEQUENCE / SEQUENCE
 					if (data.Count == 3 && data[0].Tag == 0x02 && data[1].Tag == 0x30 && data[2].Tag == 0x30)
 						return X509ContentType.Pkcs12; // note: Pfx == Pkcs12
+
+					// INTEGER / SEQUENCE, a PKCS#12 file that has no MAC
+					if (data.Count == 2 && data[0].Tag == 0x02 && data[1].Tag == 0x30)
+						return X509ContentType.Pkcs12;
 
 					// check for PKCS#7 (count unknown but greater than 0)
 					// SEQUENCE / OID (signedData)

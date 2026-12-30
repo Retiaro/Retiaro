@@ -56,7 +56,12 @@ namespace Mono.Btls
 
 		public override X509CertificateImpl Import (byte[] data)
 		{
-			return Provider.GetNativeCertificate (data, (string)null, X509KeyStorageFlags.DefaultKeySet);
+			try {
+				return Provider.GetNativeCertificate (data, (string)null, X509KeyStorageFlags.DefaultKeySet);
+			} catch (CryptographicException e) when (e.HResult == unchecked ((int)0x80070056)) {
+				// Nobody gave a password, so it is not a wrong one.
+				throw new CryptographicException (Locale.GetText ("The PKCS#12 file needs a password."), e);
+			}
 		}
 
 		public override X509Certificate2Impl Import (
@@ -69,6 +74,13 @@ namespace Mono.Btls
 		{
 			return Provider.GetNativeCertificate (cert);
 		}
+
+		public override X509Certificate2Impl[] ImportCollection (
+			byte[] data, SafePasswordHandle password, X509KeyStorageFlags keyStorageFlags)
+		{
+			return X509CertificateImplBtls.ImportCollection (data, password, keyStorageFlags);
+		}
+
 	}
 }
 #endif

@@ -13,6 +13,14 @@
 #include "btls-ssl.h"
 #include "btls-x509.h"
 
+// The results of mono_btls_pkcs12_import ().
+enum {
+	MONO_BTLS_PKCS12_BAD_DATA = 0,
+	MONO_BTLS_PKCS12_OK = 1,
+	MONO_BTLS_PKCS12_BAD_PASSWORD = 2,
+	MONO_BTLS_PKCS12_NOT_SUPPORTED = 3
+};
+
 MONO_API MonoBtlsPkcs12 *
 mono_btls_pkcs12_new (void);
 
@@ -37,10 +45,7 @@ mono_btls_pkcs12_add_cert (MonoBtlsPkcs12 *pkcs12, X509 *x509);
 MONO_API int
 mono_btls_pkcs12_import (MonoBtlsPkcs12 *pkcs12, const void *data, int len, const void *password);
 
-MONO_API int
-mono_btls_pkcs12_has_private_key (MonoBtlsPkcs12 *pkcs12);
-
 MONO_API EVP_PKEY *
-mono_btls_pkcs12_get_private_key (MonoBtlsPkcs12 *pkcs12);
+mono_btls_pkcs12_get_private_key (MonoBtlsPkcs12 *pkcs12, int index);
 
 #endif /* __btls__btls_pkcs12__ */

@@ -56,6 +56,10 @@ namespace Mono.Btls
 		MonoBtlsKey nativePrivateKey;
 		X509CertificateImplCollection intermediateCerts;
 		PublicKey publicKey;
+		X509KeyStorageFlags keyStorageFlags;
+
+		const int ERROR_INVALID_PASSWORD = 86;
+		const int CRYPT_E_NO_MATCH = unchecked ((int)0x80092009);
 
 		internal X509CertificateImplBtls ()
 		{
@@ -68,6 +72,7 @@ namespace Mono.Btls
 
 		X509CertificateImplBtls (X509CertificateImplBtls other)
 		{
+			keyStorageFlags = other.keyStorageFlags;
 			x509 = other.x509 != null ? other.x509.Copy () : null;
 			nativePrivateKey = other.nativePrivateKey != null ? other.nativePrivateKey.Copy () : null;
 			if (other.intermediateCerts != null)
@@ -81,40 +86,21 @@ namespace Mono.Btls
 
 		internal X509CertificateImplBtls (byte[] data, SafePasswordHandle password, X509KeyStorageFlags keyStorageFlags)
 		{
-			if (password == null || password.IsInvalid) {
+			this.keyStorageFlags = keyStorageFlags;
+
+			if (ImportPkcs12 (data, password))
+				return;
+
+			// The password, if there is one, is of no use for the other formats.
+			try {
+				Import (data);
+			} catch (Exception e) {
 				try {
-					Import (data);
-				} catch (Exception e) {
-					try {
-						 ImportPkcs12 (data, null);
-					} catch {
-						try {
-							ImportAuthenticode (data);
-						} catch {
-							string msg = Locale.GetText ("Unable to decode certificate.");
-							// inner exception is the original (not second) exception
-							throw new CryptographicException (msg, e);
-						}
-					}
-				}
-			} else {
-				// try PKCS#12
-				try {
-					ImportPkcs12 (data, password);
-				} catch (Exception e) {
-					try {
-						// it's possible to supply a (unrequired/unusued) password
-						// fix bug #79028
-						Import (data);
-					} catch {
-						try {
-							ImportAuthenticode (data);
-						} catch {
-							string msg = Locale.GetText ("Unable to decode certificate.");
-							// inner exception is the original (not second) exception
-							throw new CryptographicException (msg, e);
-						}
-					}
+					ImportAuthenticode (data);
+				} catch {
+					string msg = Locale.GetText ("Unable to decode certificate.");
+					// inner exception is the original (not second) exception
+					throw new CryptographicException (msg, e);
 				}
 			}
 		}
@@ -189,12 +175,7 @@ namespace Mono.Btls
 		public override bool HasPrivateKey => nativePrivateKey != null;
 
 		public override AsymmetricAlgorithm PrivateKey {
-			get {
-				if (nativePrivateKey == null)
-					return null;
-				var bytes = nativePrivateKey.GetBytes (true);
-				return PKCS8.PrivateKeyInfo.DecodeRSA (bytes);
-			}
+			get { return GetRSAPrivateKey (); }
 			set {
 				if (nativePrivateKey != null)
 					nativePrivateKey.Dispose ();
@@ -211,9 +192,10 @@ namespace Mono.Btls
 
 		public override RSA GetRSAPrivateKey ()
 		{
-			if (nativePrivateKey == null)
+			var key = NativePrivateKey;
+			if (key == null || !key.IsRsa)
 				return null;
-			var bytes = nativePrivateKey.GetBytes (true);
+			var bytes = key.GetBytes (true);
 			return PKCS8.PrivateKeyInfo.DecodeRSA (bytes);
 		}
 
@@ -245,37 +227,70 @@ namespace Mono.Btls
 			}
 		}
 
-		void ImportPkcs12 (byte[] data, SafePasswordHandle password)
+		// Reads every certificate of a PKCS#12 file, each one with its private key.  Returns null if the data
+		// is something else.
+		static X509CertificateImplBtls[] ReadPkcs12 (byte[] data, SafePasswordHandle password, X509KeyStorageFlags keyStorageFlags)
 		{
-			using (var pkcs12 = new MonoBtlsPkcs12 ()) {
-				if (password == null || password.IsInvalid) {
-					try {
-						// Support both unencrypted PKCS#12..
-						pkcs12.Import (data, null);
-					} catch {
-						// ..and PKCS#12 encrypted with an empty password
-						using (var empty = new SafePasswordHandle (string.Empty))
-							pkcs12.Import (data, empty);
-					}
-				} else {
-					pkcs12.Import (data, password);
+			using (var pkcs12 = new MonoBtlsPkcs12 ())
+			using (var none = new SafePasswordHandle ((string)null)) {
+				switch (pkcs12.Import (data, password == null || password.IsInvalid ? none : password)) {
+				case MonoBtlsPkcs12.ImportResult.Ok:
+					break;
+				case MonoBtlsPkcs12.ImportResult.BadPassword:
+					throw new CryptographicException (ERROR_INVALID_PASSWORD);
+				case MonoBtlsPkcs12.ImportResult.NotSupported:
+					throw new CryptographicException (Locale.GetText ("The PKCS#12 file uses an algorithm that is not supported."));
+				default:
+					return null;
 				}
 
-				x509 = pkcs12.GetCertificate (0);
-				if (pkcs12.HasPrivateKey)
-					nativePrivateKey = pkcs12.GetPrivateKey ();
-				if (pkcs12.Count > 1) {
-					intermediateCerts = new X509CertificateImplCollection ();
-					for (int i = 0; i < pkcs12.Count; i++) {
-						using (var ic = pkcs12.GetCertificate (i)) {
-							if (MonoBtlsX509.Compare (ic, x509) == 0)
-								continue;
-							var impl = new X509CertificateImplBtls (ic);
-							intermediateCerts.Add (impl, true);
-						}
-					}
+				var certs = new X509CertificateImplBtls [pkcs12.Count];
+				for (int i = 0; i < certs.Length; i++) {
+					certs [i] = new X509CertificateImplBtls ();
+					certs [i].x509 = pkcs12.GetCertificate (i);
+					certs [i].nativePrivateKey = pkcs12.GetPrivateKey (i);
+					certs [i].keyStorageFlags = keyStorageFlags;
+				}
+				return certs;
+			}
+		}
+
+		bool ImportPkcs12 (byte[] data, SafePasswordHandle password)
+		{
+			var certs = ReadPkcs12 (data, password, keyStorageFlags);
+			if (certs == null)
+				return false;
+			if (certs.Length == 0)
+				throw new CryptographicException (CRYPT_E_NO_MATCH);
+
+			// Like .NET Framework, take the last certificate that has a private key.
+			int main = Array.FindLastIndex (certs, c => c.nativePrivateKey != null);
+			if (main < 0)
+				main = certs.Length - 1;
+
+			x509 = certs [main].x509;
+			nativePrivateKey = certs [main].nativePrivateKey;
+			certs [main].x509 = null;
+			certs [main].nativePrivateKey = null;
+			if (certs.Length > 1) {
+				intermediateCerts = new X509CertificateImplCollection ();
+				for (int i = 0; i < certs.Length; i++) {
+					if (i != main)
+						intermediateCerts.Add (certs [i], true);
 				}
 			}
+			return true;
+		}
+
+		internal static X509Certificate2Impl[] ImportCollection (byte[] data, SafePasswordHandle password, X509KeyStorageFlags keyStorageFlags)
+		{
+			X509Certificate2Impl[] certs = ReadPkcs12 (data, password, keyStorageFlags);
+			if (certs == null)
+				return new X509Certificate2Impl[] { new X509CertificateImplBtls (data, password, keyStorageFlags) };
+
+			// .NET Framework gives the certificates in this order.
+			Array.Reverse (certs);
+			return certs;
 		}
 
 		void ImportAuthenticode (byte[] data)

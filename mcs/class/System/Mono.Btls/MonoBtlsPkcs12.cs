@@ -69,13 +69,10 @@ namespace Mono.Btls
 		extern static int mono_btls_pkcs12_add_cert (IntPtr chain, IntPtr x509);
 
 		[DllImport (BTLS_DYLIB, CallingConvention = CallingConvention.Cdecl)]
-		extern unsafe static int mono_btls_pkcs12_import (IntPtr chain, void* data, int len, SafePasswordHandle password);
+		extern unsafe static ImportResult mono_btls_pkcs12_import (IntPtr chain, void* data, int len, SafePasswordHandle password);
 
 		[DllImport (BTLS_DYLIB, CallingConvention = CallingConvention.Cdecl)]
-		extern static int mono_btls_pkcs12_has_private_key (IntPtr pkcs12);
-
-		[DllImport (BTLS_DYLIB, CallingConvention = CallingConvention.Cdecl)]
-		extern static IntPtr mono_btls_pkcs12_get_private_key (IntPtr pkcs12);
+		extern static IntPtr mono_btls_pkcs12_get_private_key (IntPtr pkcs12, int index);
 
 		internal MonoBtlsPkcs12 ()
 			: base (new BoringPkcs12Handle (mono_btls_pkcs12_new ()))
@@ -86,8 +83,6 @@ namespace Mono.Btls
 			: base (handle)
 		{
 		}
-
-		MonoBtlsKey privateKey;
 
 		public int Count {
 			get { return mono_btls_pkcs12_get_count (Handle.DangerousGetHandle ()); }
@@ -109,29 +104,29 @@ namespace Mono.Btls
 				x509.Handle.DangerousGetHandle ());
 		}
 
-		public unsafe void Import (byte[] buffer, SafePasswordHandle password)
+		// The results of mono_btls_pkcs12_import ().
+		internal enum ImportResult {
+			BadData = 0,
+			Ok = 1,
+			BadPassword = 2,
+			NotSupported = 3
+		}
+
+		public unsafe ImportResult Import (byte[] buffer, SafePasswordHandle password)
 		{
 			fixed (void* ptr = buffer) {
-				var ret = mono_btls_pkcs12_import (
+				return mono_btls_pkcs12_import (
 					Handle.DangerousGetHandle (), ptr, buffer.Length, password);
-				CheckError (ret);
 			}
 		}
 
-		public bool HasPrivateKey {
-			get { return mono_btls_pkcs12_has_private_key (Handle.DangerousGetHandle ()) != 0; }
-		}
-
-		public MonoBtlsKey GetPrivateKey ()
+		// The private key of a certificate, or null.
+		public MonoBtlsKey GetPrivateKey (int index)
 		{
-			if (!HasPrivateKey)
-				throw new InvalidOperationException ();
-			if (privateKey == null) {
-				var handle = mono_btls_pkcs12_get_private_key (Handle.DangerousGetHandle ());
-				CheckError (handle != IntPtr.Zero);
-				privateKey = new MonoBtlsKey (new MonoBtlsKey.BoringKeyHandle (handle));
-			}
-			return privateKey;
+			var handle = mono_btls_pkcs12_get_private_key (Handle.DangerousGetHandle (), index);
+			if (handle == IntPtr.Zero)
+				return null;
+			return new MonoBtlsKey (new MonoBtlsKey.BoringKeyHandle (handle));
 		}
 	}
 }

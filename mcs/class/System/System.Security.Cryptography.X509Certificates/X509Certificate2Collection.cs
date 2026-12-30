@@ -33,6 +33,9 @@
 
 using System.Collections;
 using System.Globalization;
+using System.IO;
+using Microsoft.Win32.SafeHandles;
+using Mono;
 using Mono.Security;
 
 namespace System.Security.Cryptography.X509Certificates {
@@ -332,33 +335,34 @@ namespace System.Security.Cryptography.X509Certificates {
 		[MonoTODO ("same limitations as X509Certificate2.Import")]
 		public void Import (byte[] rawData) 
 		{
-			// FIXME: can it import multiple certificates, e.g. a pkcs7 file ?
-			X509Certificate2 cert = new X509Certificate2 (rawData);
-			Add (cert);
+			Import (rawData, null, X509KeyStorageFlags.DefaultKeySet);
 		}
 
 		[MonoTODO ("same limitations as X509Certificate2.Import")]
 		public void Import (byte[] rawData, string password, X509KeyStorageFlags keyStorageFlags)
 		{
-			// FIXME: can it import multiple certificates, e.g. a pkcs7 file ?
-			X509Certificate2 cert = new X509Certificate2 (rawData, password, keyStorageFlags);
-			Add (cert);
+			if (rawData == null || rawData.Length == 0)
+				throw new ArgumentException (SR.Arg_EmptyOrNullArray, nameof (rawData));
+
+			X509Certificate.ValidateKeyStorageFlags (keyStorageFlags);
+
+			// FIXME: import every certificate of a PKCS#7 file.
+			using (var safePasswordHandle = new SafePasswordHandle (password)) {
+				foreach (var impl in X509Pal.Instance.ImportCollection (rawData, safePasswordHandle, keyStorageFlags))
+					Add (new X509Certificate2 (impl));
+			}
 		}
 
 		[MonoTODO ("same limitations as X509Certificate2.Import")]
 		public void Import (string fileName) 
 		{
-			// FIXME: can it import multiple certificates, e.g. a pkcs7 file ?
-			X509Certificate2 cert = new X509Certificate2 (fileName);
-			Add (cert);
+			Import (fileName, null, X509KeyStorageFlags.DefaultKeySet);
 		}
 
 		[MonoTODO ("same limitations as X509Certificate2.Import")]
 		public void Import (string fileName, string password, X509KeyStorageFlags keyStorageFlags) 
 		{
-			// FIXME: can it import multiple certificates, e.g. a pkcs7 file ?
-			X509Certificate2 cert = new X509Certificate2 (fileName, password, keyStorageFlags);
-			Add (cert);
+			Import (File.ReadAllBytes (fileName), password, keyStorageFlags);
 		}
 
 		public void Insert (int index, X509Certificate2 certificate) 
