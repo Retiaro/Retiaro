@@ -115,6 +115,7 @@ System.Data.Odbc/OdbcPermissionTest.cs
 #System.Data.OleDb/OleDbParameterCollectionTest.cs
 #System.Data.OleDb/OleDbPermissionAttributeTest.cs
 #System.Data.OleDb/OleDbPermissionTest.cs
+System.Data.OleDb/OleDbStubsTest.cs
 
 System.Data.Sql/SqlNotificationRequestTest.cs
 System.Data.SqlClient/SqlCommandBuilderTest.cs
