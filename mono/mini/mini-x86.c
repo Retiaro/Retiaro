@@ -1627,7 +1627,12 @@ mono_arch_emit_outarg_vt (MonoCompile *cfg, MonoInst *ins, MonoInst *src)
 			mini_emit_memcpy (cfg, X86_ESP, ainfo->offset, src->dreg, 0, size, 4);
 		} else {
 			// FIXME: Code growth
-			mini_emit_memcpy (cfg, X86_ESP, ainfo->offset, src->dreg, 0, size, 4);
+			const int max_size = 4096;
+			int offset;
+
+			/* mini_emit_memcpy () doesn't accept a size of 10000 or more */
+			for (offset = 0; offset < size; offset += max_size)
+				mini_emit_memcpy (cfg, X86_ESP, ainfo->offset + offset, src->dreg, offset, MIN (size - offset, max_size), 4);
 		}
 	}
 }
