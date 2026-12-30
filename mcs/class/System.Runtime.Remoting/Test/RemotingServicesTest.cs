@@ -677,6 +677,43 @@ namespace MonoTests.Remoting
 			Assert.IsTrue(interfaces[1].Contains("ITest2"));
 		}
 
+		interface IThrower
+		{
+			void Throw ();
+		}
+
+		class NotSerializableException : Exception
+		{
+		}
+
+		class ThrowingProxy : RealProxy
+		{
+			readonly Exception error;
+
+			public ThrowingProxy (Exception error) : base (typeof (IThrower))
+			{
+				this.error = error;
+			}
+
+			public override IMessage Invoke (IMessage message)
+			{
+				return new ReturnMessage (error, (IMethodCallMessage) message);
+			}
+		}
+
+		[Test]
+		public void ProxyThrowsAnExceptionThatIsNotSerializable ()
+		{
+			var error = new NotSerializableException ();
+			var proxy = (IThrower) new ThrowingProxy (error).GetTransparentProxy ();
+			try {
+				proxy.Throw ();
+				Assert.Fail ("#1");
+			} catch (NotSerializableException e) {
+				Assert.AreSame (error, e, "#2");
+			}
+		}
+
 		[Test]
 		[Ignore ("We cannot test RemotingConfiguration.Configure() because it keeps channels registered. If we really need to test it, do it as a standalone case")]
 		public void ConnectProxyCast ()

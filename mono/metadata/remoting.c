@@ -61,6 +61,9 @@ mono_remoting_wrapper (MonoMethod *method, gpointer *params);
 static MonoException *
 mono_remoting_update_exception (MonoException *exc);
 
+static MonoException *
+mono_remoting_update_abort_exception (MonoException *exc);
+
 static gint32
 mono_marshal_set_domain_by_id (gint32 id, MonoBoolean push);
 
@@ -434,7 +437,8 @@ mono_remoting_wrapper (MonoMethod *method, gpointer *params)
 
 	if (exc) {
 		error_init (error);
-		exc = (MonoObject*) mono_remoting_update_exception ((MonoException*)exc);
+		/* The proxy is in this domain, its exception does not have to be serializable. */
+		exc = (MonoObject*) mono_remoting_update_abort_exception ((MonoException*)exc);
 		mono_error_set_exception_instance (error, (MonoException *)exc);
 		goto fail;
 	}
@@ -448,15 +452,26 @@ fail:
 	return NULL;
 } 
 
+static MonoException *
+mono_remoting_update_abort_exception (MonoException *exc)
+{
+	MonoInternalThread *thread = mono_thread_internal_current ();
+	if (mono_object_class (exc) == mono_defaults.threadabortexception_class &&
+			thread->flags & MONO_THREAD_FLAG_APPDOMAIN_ABORT) {
+		mono_thread_internal_reset_abort (thread);
+		return mono_get_exception_appdomain_unloaded ();
+	}
+
+	return exc;
+}
+
 /*
  * Handles exception transformation at appdomain call boundary.
- * Note this is called from target appdomain inside xdomain wrapper, but from
- * source domain in the mono_remoting_wrapper slowpath.
+ * Note this is called from target appdomain inside xdomain wrapper.
  */
 static MonoException *
 mono_remoting_update_exception (MonoException *exc)
 {
-	MonoInternalThread *thread;
 	MonoClass *klass = mono_object_class (exc);
 
 	/* Serialization error can only happen when still in the target appdomain */
@@ -470,14 +485,7 @@ mono_remoting_update_exception (MonoException *exc)
 		return ret;
 	}
 
-	thread = mono_thread_internal_current ();
-	if (mono_object_class (exc) == mono_defaults.threadabortexception_class &&
-			thread->flags & MONO_THREAD_FLAG_APPDOMAIN_ABORT) {
-		mono_thread_internal_reset_abort (thread);
-		return mono_get_exception_appdomain_unloaded ();
-	}
-
-	return exc;
+	return mono_remoting_update_abort_exception (exc);
 }
 
 /**
