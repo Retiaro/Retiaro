@@ -361,6 +361,7 @@ System.Security.Permissions/IsolatedStorageFilePermissionAttributeTest.cs
 System.Security.Permissions/IsolatedStorageFilePermissionTest.cs
 System.Security.Permissions/IsolatedStoragePermissionAttributeTest.cs
 System.Security.Permissions/KeyContainerPermissionAttributeTest.cs
+System.Security.Permissions/KeyContainerPermissionTest.cs
 System.Security.Permissions/PermissionSetAttributeTest.cs
 System.Security.Permissions/PrincipalPermissionAttributeTest.cs
 System.Security.Permissions/PrincipalPermissionTest.cs

@@ -35,7 +35,7 @@ namespace System.Security.Permissions {
 	[ComVisible (true)]
 	public sealed class KeyContainerPermission : CodeAccessPermission, IUnrestrictedPermission, IBuiltInPermission {
 
-		private KeyContainerPermissionAccessEntryCollection _accessEntries;
+		private KeyContainerPermissionAccessEntryCollection _accessEntries = new KeyContainerPermissionAccessEntryCollection ();
 		private KeyContainerPermissionFlags _flags;
 
 		private const int version = 1;
@@ -58,7 +58,6 @@ namespace System.Security.Permissions {
 		{
 			SetFlags (flags);
 			if (accessList != null) {
-				_accessEntries = new KeyContainerPermissionAccessEntryCollection ();
 				foreach (KeyContainerPermissionAccessEntry kcpae in accessList) {
 					_accessEntries.Add (kcpae);
 				}
@@ -170,7 +169,7 @@ namespace System.Security.Permissions {
 
 		private void SetFlags (KeyContainerPermissionFlags flags)
 		{
-			if ((flags & KeyContainerPermissionFlags.AllFlags) == 0) {
+			if ((flags & ~KeyContainerPermissionFlags.AllFlags) != 0) {
 				string msg = String.Format (Locale.GetText ("Invalid enum {0}"), flags);
 				throw new ArgumentException (msg, "KeyContainerPermissionFlags");
 			}
