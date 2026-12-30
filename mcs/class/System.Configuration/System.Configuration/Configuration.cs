@@ -289,7 +289,7 @@ namespace System.Configuration {
 				ds.SectionHandler = secObj as IConfigurationSectionHandler;
 				sec = ds;
 			}
-			sec.Configuration = this;
+			sec.AssociateContext (this);
 
 			ConfigurationSection parentSection = null;
 			if (parent != null) {
@@ -360,7 +360,7 @@ namespace System.Configuration {
 			section.ConfigHost = system.Host;
 			group.AddChild (section);
 			elementData [section] = sec;
-			sec.Configuration = this;
+			sec.AssociateContext (this);
 		}
 		
 		internal void CreateSectionGroup (SectionGroupInfo parentGroup, string name, ConfigurationSectionGroup sec)

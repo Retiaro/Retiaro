@@ -137,7 +137,7 @@ namespace System.Configuration
 		{
 			ConfigurationElement elem = this.CreateElement(t);
 			elem.Init ();
-			elem.Configuration = Configuration;
+			elem.AssociateContext (Configuration);
 			if (IsReadOnly ())
 				elem.SetReadOnly ();
 			return elem;
