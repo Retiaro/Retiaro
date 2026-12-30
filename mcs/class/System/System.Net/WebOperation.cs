@@ -215,7 +215,7 @@ namespace System.Net
 
 			cts.Token.Register (() => {
 				Request.FinishedReading = true;
-				SetDisposed (ref disposedInfo);
+				Abort ();
 			});
 		}
 

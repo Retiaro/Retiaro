@@ -16,6 +16,7 @@
 using NUnit.Framework;
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Globalization;
 using System.IO;
@@ -45,6 +46,56 @@ namespace MonoTests.System.Net
 				ServicePointManager.Expect100Continue = false;
 #endif
 				rand.NextBytes (data64KB);
+		}
+
+		[Test]
+		public void TimeoutReleasesTheConnection ()
+		{
+			using (var server = new Socket (AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)) {
+				server.Bind (new IPEndPoint (IPAddress.Loopback, 0));
+				server.Listen (10);
+				int connections = 0;
+				var silent = new List<Socket> ();
+				var thread = new Thread (() => {
+					try {
+						while (true) {
+							var client = server.Accept ();
+							var number = Interlocked.Increment (ref connections);
+							if (number <= 3) {
+								silent.Add (client);
+								continue;
+							}
+							client.Receive (new byte [4096]);
+							client.Send (Encoding.ASCII.GetBytes ("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"));
+							client.Close ();
+						}
+					} catch (SocketException) {
+					} catch (ObjectDisposedException) {
+					}
+				}) { IsBackground = true };
+				thread.Start ();
+
+				string url = "http://127.0.0.1:" + ((IPEndPoint) server.LocalEndPoint).Port + "/";
+				for (int i = 0; i < 3; i++) {
+					var request = (HttpWebRequest) WebRequest.Create (url);
+					request.Proxy = null;
+					request.Timeout = 500;
+					try {
+						request.GetResponse ().Close ();
+						Assert.Fail ("#" + i);
+					} catch (WebException e) {
+						Assert.AreEqual (WebExceptionStatus.Timeout, e.Status, "#" + i);
+					}
+				}
+
+				var last = (HttpWebRequest) WebRequest.Create (url);
+				last.Proxy = null;
+				last.Timeout = 10000;
+				using (var response = (HttpWebResponse) last.GetResponse ())
+					Assert.AreEqual (HttpStatusCode.NoContent, response.StatusCode);
+				Assert.AreEqual (4, connections);
+				silent.ForEach (s => s.Close ());
+			}
 		}
 
 		[Test]
