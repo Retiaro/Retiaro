@@ -26,6 +26,7 @@
 using System.IO;
 using System.Collections;
 using System.Net.Sockets;
+using System.Security.Authentication.ExtendedProtection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Runtime.ExceptionServices;
@@ -42,6 +43,12 @@ namespace System.Net
 		public WebConnection Connection {
 			get;
 			private set;
+		}
+
+		// The channel binding of the TLS connection, null without TLS.
+		public ChannelBinding ServerBinding {
+			get;
+			set;
 		}
 
 		public ServicePoint ServicePoint {

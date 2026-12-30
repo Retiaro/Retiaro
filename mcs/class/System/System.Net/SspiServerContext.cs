@@ -21,6 +21,8 @@
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 
+using System.ComponentModel;
+using System.Security.Authentication.ExtendedProtection;
 using System.Net.Security;
 using System.Security.Principal;
 
@@ -32,12 +34,57 @@ namespace System.Net
 			get { return true; }
 		}
 
+		static readonly Lazy<bool> supports_extended_protection = new Lazy<bool> (CheckExtendedProtection);
+
+		public static bool SupportsExtendedProtection {
+			get { return supports_extended_protection.Value; }
+		}
+
+		// A handshake between two contexts, like .NET Framework before Windows 7. Only
+		// the answer that the system does not know the name of the service means no.
+		static bool CheckExtendedProtection ()
+		{
+			NTAuthentication client = null, server = null;
+			try {
+				client = new NTAuthentication (false, NegotiationInfoClass.NTLM, CredentialCache.DefaultNetworkCredentials,
+					"http/localhost", ContextFlagsPal.Connection | ContextFlagsPal.InitIdentify, null);
+				server = new NTAuthentication (true, NegotiationInfoClass.NTLM, CredentialCache.DefaultNetworkCredentials,
+					null, ContextFlagsPal.Connection, null);
+
+				byte[] blob = null;
+				while (!server.IsCompleted) {
+					SecurityStatusPal status;
+					blob = client.GetOutgoingBlob (blob, false, out status);
+					if (blob == null)
+						return true;
+					blob = server.GetOutgoingBlob (blob, false, out status);
+					if (blob == null && !server.IsCompleted)
+						return true;
+				}
+				if (!server.IsValidContext)
+					return true;
+
+				SecurityStatusPal contextStatus;
+				int error;
+				SSPIWrapper.QueryContextAttributes (GlobalSSPI.SSPIAuth, server.GetContext (out contextStatus),
+					Interop.SspiCli.ContextAttribute.SECPKG_ATTR_CLIENT_SPECIFIED_TARGET, out error);
+				return (Interop.SECURITY_STATUS) error != Interop.SECURITY_STATUS.Unsupported;
+			} catch (Win32Exception) {
+				return true;
+			} finally {
+				if (client != null)
+					client.CloseContext ();
+				if (server != null)
+					server.CloseContext ();
+			}
+		}
+
 		readonly NTAuthentication context;
 
-		public SspiServerContext (AuthenticationSchemes scheme)
+		public SspiServerContext (AuthenticationSchemes scheme, ExtendedProtectionPolicy policy, ChannelBinding binding)
 		{
 			Scheme = scheme;
-			context = new NTAuthentication (true, GetPackage (scheme), CredentialCache.DefaultNetworkCredentials, null, ContextFlagsPal.Connection, null);
+			context = new NTAuthentication (true, GetPackage (scheme), CredentialCache.DefaultNetworkCredentials, null, GetContextFlags (policy), binding);
 		}
 
 		public AuthenticationSchemes Scheme { get; private set; }
@@ -48,6 +95,42 @@ namespace System.Net
 
 		public string ProtocolName {
 			get { return context.ProtocolName; }
+		}
+
+		static ContextFlagsPal GetContextFlags (ExtendedProtectionPolicy policy)
+		{
+			ContextFlagsPal flags = ContextFlagsPal.Connection;
+			if (policy.PolicyEnforcement != PolicyEnforcement.Never) {
+				if (policy.PolicyEnforcement == PolicyEnforcement.WhenSupported)
+					flags |= ContextFlagsPal.AllowMissingBindings;
+				if (policy.ProtectionScenario == ProtectionScenario.TrustedProxy)
+					flags |= ContextFlagsPal.ProxyBindings;
+			}
+			return flags;
+		}
+
+		public bool CheckServiceName (ExtendedProtectionPolicy policy, bool secure, ServiceNameStore defaultServiceNames)
+		{
+			// Kerberos has already checked it.
+			if (context.IsKerberos || policy.PolicyEnforcement == PolicyEnforcement.Never)
+				return true;
+			// The channel binding is checked instead.
+			if (secure && policy.ProtectionScenario == ProtectionScenario.TransportSelected)
+				return true;
+
+			string name = context.ClientSpecifiedSpn;
+			if (string.IsNullOrEmpty (name))
+				return policy.PolicyEnforcement == PolicyEnforcement.WhenSupported;
+			if (ServiceNameCollection.Match (name, "http/localhost"))
+				return true;
+
+			ServiceNameCollection names = policy.CustomServiceNames;
+			if (names == null) {
+				names = defaultServiceNames.ServiceNames;
+				if (names.Count == 0)
+					throw new InvalidOperationException (SR.GetString (SR.net_listener_no_spns));
+			}
+			return names.Contains (name);
 		}
 
 		static string GetPackage (AuthenticationSchemes scheme)

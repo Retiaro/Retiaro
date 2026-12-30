@@ -44,6 +44,7 @@ using System.Net.Security;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Security.Authentication;
+using System.Security.Authentication.ExtendedProtection;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using System.Security.Cryptography;
@@ -72,6 +73,11 @@ namespace Mono.Net.Security
 #else
 		const string EXCEPTION_MESSAGE = "System.Net.Security.SslStream is not supported on the current platform.";
 #endif
+
+		internal ChannelBinding ServerBinding {
+			get;
+			private set;
+		}
 
 		WebExceptionStatus status;
 
@@ -123,6 +129,7 @@ namespace Mono.Net.Security
 				status = WebExceptionStatus.Success;
 
 				request.ServicePoint.UpdateClientCertificate (sslStream.LocalCertificate);
+				ServerBinding = sslStream.GetChannelBinding (ChannelBindingKind.Endpoint);
 			} catch (Exception ex) {
 				WebConnection.Debug ($"MONO TLS STREAM ERROR: {socket.ID} {socket.CleanedUp} {ex.Message}");
 				if (socket.CleanedUp)

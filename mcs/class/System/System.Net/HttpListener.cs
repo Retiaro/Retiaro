@@ -100,17 +100,22 @@ namespace System.Net {
 				if (value == null)
 					throw new ArgumentNullException ();
 
+				if (!AuthenticationManager.OSSupportsExtendedProtection)
+					throw new PlatformNotSupportedException (SR.GetString (SR.security_ExtendedProtection_NoOSSupport));
+
 				extendedProtectionSelector = value;
 			}
 		}
 
-		// The listener does not check the extended protection: a request that needs it must be refused.
-		internal bool NeedsExtendedProtection (HttpListenerRequest request)
+		internal ExtendedProtectionPolicy SelectExtendedProtectionPolicy (HttpListenerRequest request)
 		{
-			ExtendedProtectionPolicy policy = extendedProtectionPolicy;
-			if (extendedProtectionSelector != null)
-				policy = extendedProtectionSelector (request);
-			return policy != null && policy.PolicyEnforcement != PolicyEnforcement.Never;
+			if (extendedProtectionSelector == null)
+				return extendedProtectionPolicy;
+			return extendedProtectionSelector (request) ?? new ExtendedProtectionPolicy (PolicyEnforcement.Never);
+		}
+
+		internal ServiceNameStore DefaultServiceNameStore {
+			get { return defaultServiceNames; }
 		}
 
 		public bool IgnoreWriteExceptions {
@@ -143,7 +148,6 @@ namespace System.Net {
 			}
 		}
 
-		[MonoTODO ("not used anywhere in the implementation")]
 		public ExtendedProtectionPolicy ExtendedProtectionPolicy
 		{
 			get {
@@ -155,9 +159,8 @@ namespace System.Net {
 				if (value == null)
 					throw new ArgumentNullException ("value");
 
-				// The listener does not check it: refuse instead of ignoring it.
-				if (value.PolicyEnforcement != PolicyEnforcement.Never)
-					throw new PlatformNotSupportedException (SR.GetString(SR.security_ExtendedProtection_NoOSSupport));
+				if (!AuthenticationManager.OSSupportsExtendedProtection && value.PolicyEnforcement == PolicyEnforcement.Always)
+					throw new PlatformNotSupportedException (SR.GetString (SR.security_ExtendedProtection_NoOSSupport));
 
 				if (value.CustomChannelBinding != null)
 					throw new ArgumentException (SR.GetString (SR.net_listener_cannot_set_custom_cbt), "CustomChannelBinding");

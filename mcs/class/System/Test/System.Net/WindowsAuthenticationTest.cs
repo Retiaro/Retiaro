@@ -276,7 +276,7 @@ namespace MonoTests.System.Net
 			using (var listener = new HttpListener ()) {
 				listener.Prefixes.Add (url);
 				listener.AuthenticationSchemes = schemes;
-				listener.ExtendedProtectionSelectorDelegate = r => new ExtendedProtectionPolicy (enforcement);
+				listener.ExtendedProtectionPolicy = new ExtendedProtectionPolicy (enforcement);
 				listener.Start ();
 				Task<string> server = listener.GetContextAsync ().ContinueWith (t => {
 					if (t.IsFaulted || t.IsCanceled)
@@ -340,23 +340,96 @@ namespace MonoTests.System.Net
 			}
 		}
 
-		// Windows checks the name of the service, that NTLM does not always give. Without this check, no request can pass.
 		[Test]
-		public void HttpListenerDoesNotIgnoreExtendedProtection ()
+		public void HttpListenerChecksTheServiceName ()
 		{
 			WindowsOnly ();
-			string user;
-			if (Type.GetType ("Mono.Runtime") != null) {
-				using (HttpWebResponse response = Get (AuthenticationSchemes.Ntlm, CredentialCache.DefaultCredentials, out user, PolicyEnforcement.Always))
-					Assert.AreEqual (HttpStatusCode.InternalServerError, response.StatusCode);
+			// Windows itself refuses the names of other machines from a local client.
+			string local = "HTTP/" + Environment.MachineName;
+			const string Other = "HTTP/other.example";
+			foreach (AuthenticationSchemes scheme in new [] { AuthenticationSchemes.Ntlm, AuthenticationSchemes.Negotiate }) {
+				Assert.AreEqual (HttpStatusCode.OK, GetWithServiceName (scheme, local, local, PolicyEnforcement.Always), scheme + " expected");
+				Assert.AreEqual (HttpStatusCode.Unauthorized, GetWithServiceName (scheme, local, Other, PolicyEnforcement.Always), scheme + " other");
+				Assert.AreEqual (HttpStatusCode.Unauthorized, GetWithServiceName (scheme, local, Other, PolicyEnforcement.WhenSupported), scheme + " other, when supported");
+				Assert.AreEqual (HttpStatusCode.OK, GetWithServiceName (scheme, local, Other, PolicyEnforcement.Never), scheme + " other, never");
 			}
+		}
+
+		[Test]
+		public void HttpListenerThrowsTheErrorOfTheSelector ()
+		{
+			WindowsOnly ();
+			int port = NetworkHelpers.FindFreePort ();
 			using (var listener = new HttpListener ()) {
+				listener.Prefixes.Add ("http://localhost:" + port + "/");
+				listener.AuthenticationSchemes = AuthenticationSchemes.Ntlm;
+				listener.ExtendedProtectionSelectorDelegate = r => { throw new ApplicationException ("selector"); };
+				listener.Start ();
+				Task<HttpListenerContext> server = listener.GetContextAsync ();
+				var request = (HttpWebRequest) WebRequest.Create ("http://localhost:" + port + "/");
+				request.Timeout = 2000;
 				try {
-					listener.ExtendedProtectionPolicy = new ExtendedProtectionPolicy (PolicyEnforcement.Always);
-				} catch (PlatformNotSupportedException) {
-					return;
+					request.GetResponse ().Close ();
+					Assert.Fail ("answered");
+				} catch (WebException e) {
+					Assert.AreEqual (WebExceptionStatus.Timeout, e.Status, "client");
 				}
-				Assert.AreEqual (PolicyEnforcement.Always, listener.ExtendedProtectionPolicy.PolicyEnforcement);
+				try {
+					server.Wait (10000);
+					Assert.Fail ("accepted");
+				} catch (AggregateException e) {
+					Assert.AreEqual ("selector", e.InnerException.Message, "server");
+				}
+			}
+		}
+
+		static HttpStatusCode GetWithServiceName (AuthenticationSchemes scheme, string name, string accepted, PolicyEnforcement enforcement)
+		{
+			int port = NetworkHelpers.FindFreePort ();
+			string url = "http://localhost:" + port + "/names/";
+			using (var listener = new HttpListener ()) {
+				listener.Prefixes.Add (url);
+				listener.AuthenticationSchemes = scheme;
+				if (enforcement == PolicyEnforcement.Never)
+					listener.ExtendedProtectionPolicy = new ExtendedProtectionPolicy (enforcement);
+				else
+					listener.ExtendedProtectionPolicy = new ExtendedProtectionPolicy (enforcement, ProtectionScenario.TransportSelected,
+						new ServiceNameCollection (new [] { accepted }));
+				listener.Start ();
+				Task server = listener.GetContextAsync ().ContinueWith (t => {
+					if (t.Status == TaskStatus.RanToCompletion)
+						t.Result.Response.Close ();
+				});
+
+				AuthenticationManager.CustomTargetNameDictionary.Add (url, name);
+				try {
+					var request = (HttpWebRequest) WebRequest.Create (url);
+					request.Credentials = CredentialCache.DefaultCredentials;
+					request.Timeout = 20000;
+					using (var response = (HttpWebResponse) request.GetResponse ())
+						return response.StatusCode;
+				} catch (WebException e) {
+					Assert.IsNotNull (e.Response, e.ToString ());
+					using (var response = (HttpWebResponse) e.Response)
+						return response.StatusCode;
+				} finally {
+					AuthenticationManager.CustomTargetNameDictionary.Remove (url);
+				}
+			}
+		}
+
+		[Test]
+		public void HttpListenerDefaultServiceNames ()
+		{
+			using (var listener = new HttpListener ()) {
+				listener.Prefixes.Add ("http://a.example:18080/");
+				listener.Prefixes.Add ("https://b.example/c/");
+				Assert.AreEqual (2, listener.DefaultServiceNames.Count, "added");
+				Assert.IsTrue (listener.DefaultServiceNames.Contains ("http/B.EXAMPLE"), "name");
+				listener.Prefixes.Remove ("https://b.example/c/");
+				Assert.AreEqual (1, listener.DefaultServiceNames.Count, "removed");
+				listener.Prefixes.Clear ();
+				Assert.AreEqual (0, listener.DefaultServiceNames.Count, "cleared");
 			}
 		}
 	}

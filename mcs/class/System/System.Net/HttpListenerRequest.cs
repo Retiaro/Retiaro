@@ -41,14 +41,6 @@ using System.Net;
 namespace System.Net {
 	public sealed class HttpListenerRequest
 	{
-		class Context : TransportContext
-		{
-			public override ChannelBinding GetChannelBinding (ChannelBindingKind kind)
-			{
-				throw new NotImplementedException ();
-			}
-		}
-
 		string [] accept_types;
 		Encoding content_encoding;
 		long content_length;
@@ -562,14 +554,18 @@ namespace System.Net {
 			return context.Connection.ClientCertificate;
 		}
 
-		[MonoTODO]
+		internal ChannelBinding GetChannelBinding ()
+		{
+			return context.Connection.GetChannelBinding ();
+		}
+
 		public string ServiceName {
 			get; internal set;
 		}
 		
 		public TransportContext TransportContext {
 			get {
-				return new Context ();
+				return new HttpListenerRequestContext (this);
 			}
 		}
 		

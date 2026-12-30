@@ -99,16 +99,16 @@ namespace System.Net
 		}
 
 		// The name of the service to ask for in Kerberos and NTLM.
-		internal static string GetTargetName (Uri uri)
+		internal static SpnToken GetTargetName (Uri uri, Func<SpnToken> create)
 		{
 			string key = uri.GetParts (UriComponents.Scheme | UriComponents.Host | UriComponents.Port | UriComponents.Path, UriFormat.SafeUnescaped);
 			SpnToken token = target_names.InternalGet (key);
 			if (token != null && token.Spn != null)
-				return token.Spn;
-			string spn = "HTTP/" + uri.Host;
+				return token;
+			token = create ();
 			// WCF asks for this name after a mutual authentication.
-			target_names.InternalSet (uri.GetParts (UriComponents.SchemeAndServer, UriFormat.SafeUnescaped) + "/", new SpnToken (spn));
-			return spn;
+			target_names.InternalSet (uri.GetParts (UriComponents.SchemeAndServer, UriFormat.SafeUnescaped) + "/", token);
+			return token;
 		}
 
 		public static IEnumerator RegisteredModules {
@@ -120,7 +120,7 @@ namespace System.Net
 
 		internal static bool OSSupportsExtendedProtection {
 			get {
-				return !Environment.IsUnix;
+				return SspiServerContext.SupportsExtendedProtection;
 			}
 		}
 

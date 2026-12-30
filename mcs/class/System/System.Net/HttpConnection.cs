@@ -27,6 +27,7 @@
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 
+using System.Security.Authentication.ExtendedProtection;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
@@ -103,6 +104,15 @@ namespace System.Net {
 			if (ssl_stream != null)
 				ssl_stream.AuthenticateAsServer (cert, true, (SslProtocols)ServicePointManager.SecurityProtocol, false);
 			Init ();
+		}
+
+		internal ChannelBinding GetChannelBinding ()
+		{
+#if SECURITY_DEP
+			return secure ? Mono.Net.Security.TlsChannelBinding.CreateEndpoint (cert) : null;
+#else
+			return null;
+#endif
 		}
 
 		internal SslStream SslStream {

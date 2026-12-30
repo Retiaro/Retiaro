@@ -42,6 +42,7 @@ namespace System.Net {
 		string error;
 		int err_status = 400;
 		internal HttpListener Listener;
+		internal Exception SelectorException;
 
 		internal HttpListenerContext (HttpConnection cnc)
 		{

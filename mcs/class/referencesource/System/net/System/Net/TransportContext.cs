@@ -55,7 +55,7 @@ namespace System.Net
     }
 #endif
 
-#if MONO_FEATURE_WEB_STACK
+#if MONO_FEATURE_WEB_STACK || MONO
     internal class HttpListenerRequestContext : TransportContext
     {
         internal HttpListenerRequestContext(HttpListenerRequest request)
@@ -74,10 +74,12 @@ namespace System.Net
             return request.GetChannelBinding();
         }
 
+#if !MONO
         public override IEnumerable<TokenBinding> GetTlsTokenBindings()
         {
             return request.GetTlsTokenBindings();
         }
+#endif
 
         private HttpListenerRequest request;
     }

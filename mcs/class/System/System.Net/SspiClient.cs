@@ -21,6 +21,7 @@
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 
+using System.Runtime.InteropServices;
 using System.Net.Security;
 using System.Security.Authentication.ExtendedProtection;
 using System.Security.Principal;
@@ -68,10 +69,15 @@ namespace System.Net
 				if (policy != null && !policy.ShouldSendCredential (uri, request, credential, this))
 					return null;
 
+				SpnToken target = AuthenticationManager.GetTargetName (uri, () => CreateTargetName (uri, request));
+				ContextFlagsPal flags = GetContextFlags (request);
+				if (!target.IsTrusted)
+					flags |= ContextFlagsPal.UnverifiedTargetName;
+
 				WindowsIdentity caller = credential == CredentialCache.DefaultNetworkCredentials ? request.CallerIdentity : null;
 				using (caller?.Impersonate ())
 					context = new NTAuthentication (false, AuthenticationType, credential,
-						AuthenticationManager.GetTargetName (uri), GetContextFlags (request), null);
+						target.Spn, flags, request.AuthenticationBinding);
 				request.AuthenticationSession = context;
 			} else if (incoming == null) {
 				// A challenge without a token after ours: the server refused it.
@@ -125,6 +131,68 @@ namespace System.Net
 			request.AuthenticationSession = null;
 			if (context != null)
 				context.CloseContext ();
+		}
+
+		static SpnToken CreateTargetName (Uri uri, HttpWebRequest request)
+		{
+			bool address = uri.HostNameType == UriHostNameType.IPv4 || uri.HostNameType == UriHostNameType.IPv6;
+			string host = uri.Host;
+			if (!request.IsAuthenticatingProxy && (request.ServicePoint.UsesProxy || request.UseCustomHost)) {
+				if (address || host.IndexOf ('.') >= 0)
+					return new SpnToken ("HTTP/" + host);
+			} else if (address) {
+				return new SpnToken ("HTTP/" + IPAddress.Parse (host));
+			}
+
+			const int AI_CANONNAME = 0x2, AI_FQDN = 0x20000;
+			string canonical = ResolveName (host, AI_CANONNAME);
+			if (canonical == null)
+				return new SpnToken ("HTTP/" + host);
+			bool trusted = SameHost (host, canonical);
+			if (!trusted) {
+				string resolved = ResolveName (host, AI_FQDN);
+				trusted = resolved == null || SameHost (canonical, resolved);
+			}
+			return new SpnToken ("HTTP/" + canonical, trusted);
+		}
+
+		static bool SameHost (string a, string b)
+		{
+			return string.Equals (NormalizeHost (a), NormalizeHost (b), StringComparison.OrdinalIgnoreCase);
+		}
+
+		static string NormalizeHost (string host)
+		{
+			Uri uri;
+			return Uri.TryCreate ("http://" + host, UriKind.Absolute, out uri) ? uri.GetComponents (UriComponents.NormalizedHost, UriFormat.SafeUnescaped) : host;
+		}
+
+		[StructLayout (LayoutKind.Sequential)]
+		struct AddressInfo
+		{
+			public int Flags, Family, SocketType, Protocol;
+			public IntPtr AddressLength, CanonicalName, Address, Next;
+		}
+
+		[DllImport ("ws2_32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+		static extern int GetAddrInfoW (string name, string service, ref AddressInfo hints, out IntPtr result);
+
+		[DllImport ("ws2_32.dll", ExactSpelling = true)]
+		static extern void FreeAddrInfoW (IntPtr info);
+
+		static string ResolveName (string host, int flags)
+		{
+			var hints = new AddressInfo { Flags = flags };
+			IntPtr info;
+			if (GetAddrInfoW (host, null, ref hints, out info) != 0 || info == IntPtr.Zero)
+				return null;
+			try {
+				IntPtr name = Marshal.PtrToStructure<AddressInfo> (info).CanonicalName;
+				string text = name == IntPtr.Zero ? null : Marshal.PtrToStringUni (name);
+				return string.IsNullOrEmpty (text) ? null : text;
+			} finally {
+				FreeAddrInfoW (info);
+			}
 		}
 
 		static ContextFlagsPal GetContextFlags (WebRequest request)

@@ -21,6 +21,7 @@
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 
+using System.Security.Authentication.ExtendedProtection;
 using System.Collections.Generic;
 using System.Security.Principal;
 using System.Text;
@@ -48,10 +49,19 @@ namespace System.Net
 			connection.AuthenticatedPrincipal = null;
 
 			AuthenticationSchemes schemes;
+			ExtendedProtectionPolicy policy;
 			try {
 				schemes = listener.SelectAuthenticationScheme (context);
 			} catch (Exception) {
 				return Refuse (context, HttpStatusCode.InternalServerError);
+			}
+
+			try {
+				policy = listener.SelectExtendedProtectionPolicy (context.Request);
+			} catch (Exception e) {
+				// GetContext throws it, and the request gets no answer.
+				context.SelectorException = e;
+				return true;
 			}
 
 			string token;
@@ -64,7 +74,7 @@ namespace System.Net
 				return AuthenticateBasic (context, token, schemes);
 			case AuthenticationSchemes.Ntlm:
 			case AuthenticationSchemes.Negotiate:
-				return AuthenticateWindows (context, scheme, token, schemes);
+				return AuthenticateWindows (context, scheme, policy, token, schemes);
 			default:
 				if ((schemes & AuthenticationSchemes.Anonymous) != 0)
 					return true;
@@ -124,7 +134,7 @@ namespace System.Net
 			return true;
 		}
 
-		static bool AuthenticateWindows (HttpListenerContext context, AuthenticationSchemes scheme, string token, AuthenticationSchemes schemes)
+		static bool AuthenticateWindows (HttpListenerContext context, AuthenticationSchemes scheme, ExtendedProtectionPolicy policy, string token, AuthenticationSchemes schemes)
 		{
 			HttpConnection connection = context.Connection;
 			SspiServerContext security = connection.SecurityContext;
@@ -144,8 +154,7 @@ namespace System.Net
 			bool completed = true;
 			HttpStatusCode status;
 			try {
-
-				status = Accept (context, scheme, security, incoming, out completed);
+				status = Accept (context, scheme, policy, security, incoming, out completed);
 			} catch (Exception) {
 				// Whatever went wrong, the client is not authenticated.
 				completed = true;
@@ -163,15 +172,13 @@ namespace System.Net
 			return Refuse (context, status);
 		}
 
-		static HttpStatusCode Accept (HttpListenerContext context, AuthenticationSchemes scheme, SspiServerContext security, byte [] incoming, out bool completed)
+		static HttpStatusCode Accept (HttpListenerContext context, AuthenticationSchemes scheme, ExtendedProtectionPolicy policy, SspiServerContext security, byte [] incoming, out bool completed)
 		{
 			HttpConnection connection = context.Connection;
 			completed = true;
-			if (context.Listener.NeedsExtendedProtection (context.Request))
-				return HttpStatusCode.InternalServerError;
 
 			if (security == null) {
-				security = new SspiServerContext (scheme);
+				security = new SspiServerContext (scheme, policy, GetChannelBinding (connection, policy));
 				connection.SecurityContext = security;
 			}
 
@@ -190,6 +197,9 @@ namespace System.Net
 				return HttpStatusCode.Unauthorized;
 			}
 
+			if (!security.CheckServiceName (policy, connection.IsSecure, context.Listener.DefaultServiceNameStore))
+				return HttpStatusCode.Unauthorized;
+
 			WindowsPrincipal principal;
 			string service_name;
 			status = security.CreatePrincipal (out principal, out service_name);
@@ -204,6 +214,13 @@ namespace System.Net
 			if (context.Listener.UnsafeConnectionNtlmAuthentication && security.ProtocolName == NegotiationInfoClass.NTLM)
 				connection.AuthenticatedPrincipal = principal;
 			return HttpStatusCode.OK;
+		}
+
+		static ChannelBinding GetChannelBinding (HttpConnection connection, ExtendedProtectionPolicy policy)
+		{
+			if (policy.PolicyEnforcement == PolicyEnforcement.Never || !connection.IsSecure || policy.ProtectionScenario == ProtectionScenario.TrustedProxy)
+				return null;
+			return connection.GetChannelBinding ();
 		}
 
 		static bool Challenge (HttpListenerContext context, AuthenticationSchemes schemes)

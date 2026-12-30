@@ -28,6 +28,7 @@
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 
+using System.Runtime.ExceptionServices;
 using System.Threading;
 namespace System.Net {
 	class ListenerAsyncResult : IAsyncResult {
@@ -98,6 +99,8 @@ namespace System.Net {
 		{
 			if (exception != null)
 				throw exception;
+			if (context != null && context.SelectorException != null)
+				ExceptionDispatchInfo.Capture (context.SelectorException).Throw ();
 
 			return context;
 		}

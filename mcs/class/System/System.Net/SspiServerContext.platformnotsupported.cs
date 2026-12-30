@@ -21,6 +21,7 @@
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 
+using System.Security.Authentication.ExtendedProtection;
 using System.Security.Principal;
 
 namespace System.Net
@@ -31,7 +32,11 @@ namespace System.Net
 			get { return false; }
 		}
 
-		public SspiServerContext (AuthenticationSchemes scheme)
+		public static bool SupportsExtendedProtection {
+			get { return false; }
+		}
+
+		public SspiServerContext (AuthenticationSchemes scheme, ExtendedProtectionPolicy policy, ChannelBinding binding)
 		{
 			throw new PlatformNotSupportedException ();
 		}
@@ -54,6 +59,11 @@ namespace System.Net
 		}
 
 		public HttpStatusCode CreatePrincipal (out WindowsPrincipal principal, out string serviceName)
+		{
+			throw new PlatformNotSupportedException ();
+		}
+
+		public bool CheckServiceName (ExtendedProtectionPolicy policy, bool secure, ServiceNameStore defaultServiceNames)
 		{
 			throw new PlatformNotSupportedException ();
 		}

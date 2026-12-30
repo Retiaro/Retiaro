@@ -42,6 +42,7 @@ using Mono.Security.Interface;
 #endif
 
 using System;
+using System.Security.Authentication.ExtendedProtection;
 using System.Collections;
 using System.Configuration;
 using System.Globalization;
@@ -147,8 +148,23 @@ namespace System.Net
 			}
 		}
 
+		ChannelBinding server_binding;
+
+		internal ChannelBinding AuthenticationBinding {
+			get { return authenticating_proxy ? null : server_binding; }
+		}
+
 		internal Uri AuthenticationUri {
-			get { return authenticating_proxy ? proxy.GetProxy (actualUri) : actualUri; }
+			get { return authenticating_proxy ? proxy.GetProxy (actualUri) : UseCustomHost ? hostUri : actualUri; }
+		}
+
+		internal bool IsAuthenticatingProxy {
+			get { return authenticating_proxy; }
+		}
+
+		// The host given by the caller is not for the other servers of a redirection.
+		internal bool UseCustomHost {
+			get { return hostUri != null && Uri.Compare (requestUri, actualUri, UriComponents.HostAndPort, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0; }
 		}
 
 		// The user that the calling thread impersonates. The threads that do the work do not.
@@ -188,7 +204,7 @@ namespace System.Net
 			{
 				if (is_proxy)
 					return request.proxy?.Credentials?.GetCredential (request.proxy.GetProxy (request.actualUri), type);
-				return request.credentials?.GetCredential (request.actualUri, type);
+				return request.credentials?.GetCredential (request.UseCustomHost ? request.hostUri : request.actualUri, type);
 			}
 
 			public bool Matches (HttpWebRequest request)
@@ -512,8 +528,8 @@ namespace System.Net
 
 		public string Host {
 			get {
-				Uri uri = hostUri ?? Address;
-				return (hostUri == null || !hostHasPort) && Address.IsDefaultPort ?
+				Uri uri = UseCustomHost ? hostUri : Address;
+				return (!UseCustomHost || !hostHasPort) && Address.IsDefaultPort ?
 				    uri.Host : uri.Host + ":" + uri.Port;
 			}
 			set {
@@ -994,10 +1010,26 @@ namespace System.Net
 			}
 		}
 
-		[MonoTODO]
 		public Stream GetRequestStream (out TransportContext context)
 		{
-			throw new NotImplementedException ();
+			Stream stream = GetRequestStream ();
+			context = new RequestTransportContext (stream);
+			return stream;
+		}
+
+		class RequestTransportContext : TransportContext
+		{
+			readonly WebConnectionStream stream;
+
+			public RequestTransportContext (Stream stream)
+			{
+				this.stream = stream as WebConnectionStream;
+			}
+
+			public override ChannelBinding GetChannelBinding (ChannelBindingKind kind)
+			{
+				return stream?.Connection.GetChannelBinding (kind);
+			}
 		}
 
 		public override Task<Stream> GetRequestStreamAsync ()
@@ -1167,6 +1199,7 @@ namespace System.Net
 		 	*/
 
 			var response = new HttpWebResponse (actualUri, method, stream, cookieContainer);
+			server_binding = stream.Operation.ServerBinding;
 
 			WebException throwMe = null;
 			bool redirect = false;
@@ -1287,8 +1320,9 @@ namespace System.Net
 			if (asyncResult == null)
 				throw new ArgumentNullException (nameof (asyncResult));
 
-			context = null;
-			return EndGetRequestStream (asyncResult);
+			Stream stream = EndGetRequestStream (asyncResult);
+			context = new RequestTransportContext (stream);
+			return stream;
 		}
 
 		public override WebResponse GetResponse ()
@@ -1416,7 +1450,11 @@ namespace System.Net
 				                        null, WebExceptionStatus.ProtocolError, response);
 			}
 
-			hostChanged = (actualUri.Scheme != prev.Scheme || Host != prev.Authority);
+			hostChanged = Uri.Compare (actualUri, prev, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) != 0;
+			// The scheme and the path are those of the new address.
+			Uri newHostUri;
+			if (UseCustomHost && TryGetHostUri (hostUri.Host + ":" + hostUri.Port, out newHostUri))
+				hostUri = newHostUri;
 			return true;
 		}
 
@@ -1474,7 +1512,7 @@ namespace System.Net
 			}
 
 			string host;
-			if (hostUri != null) {
+			if (UseCustomHost) {
 				if (hostHasPort)
 					host = hostUri.GetComponents (UriComponents.HostAndPort, UriFormat.Unescaped);
 				else

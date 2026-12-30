@@ -87,8 +87,15 @@ namespace System.Net.Security
         {
             if (policy != null)
             {
+                if (!AuthenticationManager.OSSupportsExtendedProtection)
+                {
+                    if (policy.PolicyEnforcement == PolicyEnforcement.Always)
+                    {
+                        throw new PlatformNotSupportedException(SR.security_ExtendedProtection_NoOSSupport);
+                    }
+                }
                 // One of these must be set if EP is turned on
-                if (policy.CustomChannelBinding == null && policy.CustomServiceNames == null)
+                else if (policy.CustomChannelBinding == null && policy.CustomServiceNames == null)
                 {
                     throw new ArgumentException(SR.net_auth_must_specify_extended_protection_scheme, nameof(policy));
                 }

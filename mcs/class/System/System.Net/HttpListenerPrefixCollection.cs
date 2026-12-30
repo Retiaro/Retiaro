@@ -60,12 +60,14 @@ namespace System.Net {
 			prefixes.Add (uriPrefix);
 			if (listener.IsListening)
 				EndPointManager.AddPrefix (uriPrefix, listener);
+			listener.DefaultServiceNameStore.Add (uriPrefix);
 		}
 
 		public void Clear ()
 		{
 			listener.CheckDisposed ();
 			prefixes.Clear ();
+			listener.DefaultServiceNameStore.Clear ();
 			if (listener.IsListening)
 				EndPointManager.RemoveListener (listener);
 		}
@@ -107,6 +109,8 @@ namespace System.Net {
 			bool result = prefixes.Remove (uriPrefix);
 			if (result && listener.IsListening)
 				EndPointManager.RemovePrefix (uriPrefix, listener);
+			if (result)
+				listener.DefaultServiceNameStore.Remove (uriPrefix);
 
 			return result;
 		}

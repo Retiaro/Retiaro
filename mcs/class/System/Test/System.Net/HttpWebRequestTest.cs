@@ -49,6 +49,55 @@ namespace MonoTests.System.Net
 		}
 
 		[Test]
+		public void HostIsOnlyForTheFirstServer ()
+		{
+			using (var first = new Socket (AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+			using (var second = new Socket (AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)) {
+				var hosts = new List<string> ();
+				string url1 = StartHostServer (first, hosts), url2 = StartHostServer (second, hosts);
+				var request = (HttpWebRequest) WebRequest.Create (url1 + "redirect?" + url1 + "redirect?" + url2 + "end");
+				request.Proxy = null;
+				request.Timeout = 10000;
+				request.Host = "custom.example";
+				using (var response = (HttpWebResponse) request.GetResponse ()) {
+					Assert.AreEqual (HttpStatusCode.NoContent, response.StatusCode, "status");
+					Assert.AreEqual (new Uri (url2).Authority, request.Host, "Host");
+				}
+				lock (hosts)
+					Assert.AreEqual ("custom.example,custom.example," + new Uri (url2).Authority, string.Join (",", hosts), "headers");
+			}
+		}
+
+		// Redirects to the address after the first question mark, if any.
+		static string StartHostServer (Socket server, List<string> hosts)
+		{
+			server.Bind (new IPEndPoint (IPAddress.Loopback, 0));
+			server.Listen (10);
+			new Thread (() => {
+				try {
+					while (true) {
+						using (var client = server.Accept ())
+						using (var stream = new NetworkStream (client)) {
+							var reader = new StreamReader (stream, Encoding.ASCII);
+							string target = reader.ReadLine ().Split (new [] { ' ' }) [1], line;
+							while (!string.IsNullOrEmpty (line = reader.ReadLine ()))
+								if (line.StartsWith ("Host: ", StringComparison.Ordinal))
+									lock (hosts)
+										hosts.Add (line.Substring (6));
+							int query = target.IndexOf ('?');
+							string status = query < 0 ? "204 No Content\r\n" : "302 Found\r\nContent-Length: 0\r\nLocation: " + target.Substring (query + 1) + "\r\n";
+							var answer = Encoding.ASCII.GetBytes ("HTTP/1.1 " + status + "Connection: close\r\n\r\n");
+							stream.Write (answer, 0, answer.Length);
+						}
+					}
+				} catch (SocketException) {
+				} catch (ObjectDisposedException) {
+				}
+			}) { IsBackground = true }.Start ();
+			return "http://127.0.0.1:" + ((IPEndPoint) server.LocalEndPoint).Port + "/";
+		}
+
+		[Test]
 		public void TimeoutReleasesTheConnection ()
 		{
 			using (var server = new Socket (AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)) {

@@ -28,6 +28,7 @@
 // OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
+using System.Security.Authentication.ExtendedProtection;
 using System.IO;
 using System.Collections;
 using System.Net.Sockets;
@@ -298,6 +299,7 @@ namespace System.Net
 			networkStream.ReadTimeout = operation.Request.ReadWriteTimeout;
 
 			KeepIdentityOf (operation.Request);
+			operation.ServerBinding = monoTlsStream?.ServerBinding;
 			return new WebRequestStream (this, operation, networkStream, tunnel);
 		}
 
@@ -369,6 +371,15 @@ namespace System.Net
 			if (server_identity != null && !(server_identity.UnsafeSharing && request.UnsafeAuthenticatedConnectionSharing && server_identity.Matches (request)))
 				return false;
 			return proxy_identity == null || proxy_identity.Matches (request);
+		}
+
+		internal ChannelBinding GetChannelBinding (ChannelBindingKind kind)
+		{
+#if SECURITY_DEP
+			return monoTlsStream?.SslStream?.GetChannelBinding (kind);
+#else
+			return null;
+#endif
 		}
 
 		void KeepIdentityOf (HttpWebRequest request)
