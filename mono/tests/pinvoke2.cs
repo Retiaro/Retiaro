@@ -929,6 +929,39 @@ public unsafe class Tests {
 		return 0;
 	}
 
+	static StringBuilder new_chunked_stringbuilder () {
+		StringBuilder sb = new StringBuilder (4);
+		for (int i = 0; i < 10; i++)
+			sb.Append ("a-b-c-d-e-");
+		return sb;
+	}
+
+	static int check_chunked_stringbuilder (StringBuilder sb, int capacity) {
+		if (sb.ToString () != "This is my message.  Isn't it nice?")
+			return 1;
+		if (sb.Capacity != capacity)
+			return 2;
+		sb.Replace (" ", "__").Append ("!").Insert (0, ">");
+		if (sb.ToString () != ">This__is__my__message.____Isn't__it__nice?!")
+			return 3;
+		return 0;
+	}
+
+	// The result is shorter than the chunks that the builder had before the call
+	public static int test_0_marshal_stringbuilder_chunks () {
+		StringBuilder sb = new_chunked_stringbuilder ();
+		int capacity = sb.Capacity;
+		mono_test_marshal_stringbuilder_default (sb, capacity);
+		return check_chunked_stringbuilder (sb, capacity);
+	}
+
+	public static int test_0_marshal_stringbuilder_chunks_unicode () {
+		StringBuilder sb = new_chunked_stringbuilder ();
+		int capacity = sb.Capacity;
+		mono_test_marshal_stringbuilder_unicode (sb, capacity);
+		return check_chunked_stringbuilder (sb, capacity);
+	}
+
 	public static int test_0_marshal_stringbuilder_out () {
 		StringBuilder sb;
 		mono_test_marshal_stringbuilder_out (out sb);

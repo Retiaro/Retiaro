@@ -969,36 +969,33 @@ mono_string_builder_new (int starting_string_length, MonoError *error)
 	return sb;
 }
 
+/*
+ * Replace the contents of SB with TEXT. As in .NET Framework, the builder is left
+ * with a single chunk and keeps its capacity.
+ */
 void
 mono_string_utf16_to_builder_copy (MonoStringBuilderHandle sb, const gunichar2 *text, size_t string_len, MonoError *error)
 {
-	MonoArrayHandle chunkChars = MONO_HANDLE_NEW (MonoArray, NULL);
-	MonoStringBuilderHandle chunk = MONO_HANDLE_NEW (MonoStringBuilder, MONO_HANDLE_RAW (sb));
-
-	guint capacity = mono_string_builder_capacity (sb);
-
+	const int capacity = mono_string_builder_capacity (sb);
 	g_assert (capacity >= string_len);
 
+	MonoArrayHandle chunkChars = MONO_HANDLE_NEW_GET (MonoArray, sb, chunkChars);
+
+	if (MONO_HANDLE_GETVAL (sb, chunkOffset) != 0) {
+		chunkChars = mono_array_new_handle (mono_domain_get (), mono_defaults.char_class, capacity, error);
+		return_if_nok (error);
+		MONO_HANDLE_SET (sb, chunkChars, chunkChars);
+	}
+
+	g_assert (MONO_HANDLE_GETVAL (chunkChars, max_length) >= string_len);
+
 	MONO_ENTER_NO_SAFEPOINTS;
-
-	do {
-		MONO_HANDLE_GET (chunkChars, chunk, chunkChars);
-		const int maxLength = MONO_HANDLE_GETVAL (chunkChars, max_length);
-		g_assert (maxLength >= 0);
-		const int chunkOffset = MONO_HANDLE_GETVAL (chunk, chunkOffset);
-		g_assert (chunkOffset >= 0);
-		if (maxLength > 0 && chunkOffset < string_len) {
-			// Check that we will not overrun our boundaries.
-			int charsToCopy = MIN (string_len - chunkOffset, maxLength);
-			memcpy (MONO_HANDLE_RAW (chunkChars)->vector, text + chunkOffset, charsToCopy * sizeof (gunichar2));
-			MONO_HANDLE_SETVAL (chunk, chunkLength, int, charsToCopy);
-		} else {
-			MONO_HANDLE_SETVAL (chunk, chunkLength, int, 0);
-		}
-		MONO_HANDLE_GET (chunk, chunk, chunkPrevious);
-	} while (MONO_HANDLE_BOOL (chunk));
-
+	memcpy (MONO_HANDLE_RAW (chunkChars)->vector, text, string_len * sizeof (gunichar2));
 	MONO_EXIT_NO_SAFEPOINTS;
+
+	MONO_HANDLE_SETRAW (sb, chunkPrevious, NULL);
+	MONO_HANDLE_SETVAL (sb, chunkLength, int, string_len);
+	MONO_HANDLE_SETVAL (sb, chunkOffset, int, 0);
 }
 
 MonoStringBuilderHandle
@@ -1033,7 +1030,6 @@ mono_string_utf8len_to_builder (MonoStringBuilderHandle sb, const char *text, gs
 		copied = capacity;
 
 	if (!gerror) {
-		MONO_HANDLE_SETRAW (sb, chunkPrevious, NULL);
 		mono_string_utf16_to_builder_copy (sb, ut, copied, error);
 	} else {
 		// FIXME? Set error?
