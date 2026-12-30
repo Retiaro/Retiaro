@@ -22,6 +22,9 @@ net_4_5_dirs := \
 	sgen		\
 	mconfig		\
 	installutil	\
+	AddInProcess	\
+	AddInProcess32	\
+	AddInUtil	\
 	nunitreport	\
 	pdb2mdb		\
 	sqlsharp	\

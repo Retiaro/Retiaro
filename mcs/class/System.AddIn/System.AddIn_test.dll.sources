@@ -1,0 +1,3 @@
+System.AddIn.Hosting/AddInStoreTest.cs
+System.AddIn.Pipeline/CollectionAdaptersTest.cs
+System.AddIn.Pipeline/ContractBaseTest.cs

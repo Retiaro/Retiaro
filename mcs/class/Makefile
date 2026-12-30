@@ -325,6 +325,7 @@ net_4_x_parallel_dirs = \
 	System.Web.DataVisualization \
 	System.Device \
 	System.AddIn.Contract \
+	System.AddIn \
 	System.IdentityModel		\
 	System.IdentityModel.Selectors	\
 	System.ServiceModel		\
