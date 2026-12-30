@@ -684,12 +684,19 @@ namespace System.Threading {
 			return InternalSetApartmentState (state, false);
 		}
 
+		// Unknown is accepted for a thread that is in the MTA, and leaves it there.
+		private bool IsSameApartmentState (ApartmentState state)
+		{
+			var current = (ApartmentState)Internal.apartment_state;
+			return state == current || (state == ApartmentState.Unknown && current == ApartmentState.MTA);
+		}
+
 		private bool InternalSetApartmentState (ApartmentState state, bool throw_exceptions) 
 		{
 			if (object.ReferenceEquals (this, CurrentThread)) {
 				if ((ApartmentState)Internal.apartment_state == ApartmentState.Unknown)
 					throw new NotImplementedException ("Cannot set current thread Apartment State");
-				return false;
+				return IsSameApartmentState (state);
 			}
 
 			if ((ThreadState & ThreadState.Unstarted) == 0)
@@ -698,6 +705,8 @@ namespace System.Threading {
 			if ((ApartmentState)Internal.apartment_state != ApartmentState.Unknown && 
 			    (ApartmentState)Internal.apartment_state != state)
 			{
+				if (IsSameApartmentState (state))
+					return true;
 				if (throw_exceptions)
 				{
 					throw new InvalidOperationException ("Failed to set the specified COM apartment state.");

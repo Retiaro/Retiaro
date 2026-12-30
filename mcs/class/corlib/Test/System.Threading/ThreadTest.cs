@@ -1365,6 +1365,43 @@ namespace MonoTests.System.Threading
 		}
 
 		[Test]
+		[Category ("MultiThreaded")]
+		public void TestSetApartmentStateCurrentSameState ()
+		{
+			foreach (ApartmentState state in new [] { ApartmentState.STA, ApartmentState.MTA }) {
+				Exception exception = null;
+				bool result = false;
+				Thread t1 = new Thread (() => {
+					try {
+						Thread.CurrentThread.SetApartmentState (state);
+						result = Thread.CurrentThread.TrySetApartmentState (state);
+					} catch (Exception e) {
+						exception = e;
+					}
+				});
+				t1.SetApartmentState (state);
+				t1.Start ();
+				t1.Join ();
+				Assert.IsNull (exception, state + " SetApartmentState");
+				Assert.IsTrue (result, state + " TrySetApartmentState");
+			}
+		}
+
+		[Test]
+		public void TestSetApartmentStateUnknown ()
+		{
+			Thread t1 = new Thread (new ThreadStart (Start));
+			t1.SetApartmentState (ApartmentState.MTA);
+			t1.SetApartmentState (ApartmentState.Unknown);
+			Assert.AreEqual (ApartmentState.MTA, t1.GetApartmentState ());
+
+			Thread t2 = new Thread (new ThreadStart (Start));
+			t2.SetApartmentState (ApartmentState.STA);
+			Assert.IsFalse (t2.TrySetApartmentState (ApartmentState.Unknown));
+			Assert.AreEqual (ApartmentState.STA, t2.GetApartmentState ());
+		}
+
+		[Test]
 		public void Volatile () {
 			double v3 = 55667;
 			Thread.VolatileWrite (ref v3, double.MaxValue);
