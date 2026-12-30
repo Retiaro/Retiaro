@@ -321,6 +321,7 @@ net_4_x_parallel_dirs = \
 	System.Runtime.DurableInstancing \
 	Microsoft.VisualBasic.Activities.Compiler \
 	System.Activities \
+	System.Activities.DurableInstancing \
 	System.IdentityModel		\
 	System.IdentityModel.Selectors	\
 	System.ServiceModel		\
