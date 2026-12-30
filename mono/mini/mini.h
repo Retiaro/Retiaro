@@ -852,6 +852,8 @@ enum {
 	MONO_INST_INVARIANT_LOAD = 64,
 	/* On stores, the destination is the stack */
 	MONO_INST_STACK_STORE = 64,
+	/* On additions and subtractions, the result is an address which can be the one of an object */
+	MONO_INST_COMPUTED_ADDRESS = 64,
 	/* On variables, the variable needs GC tracking */
 	MONO_INST_GC_TRACK = 128,
 	/*

@@ -3231,6 +3231,34 @@ sgen_gc_collection_count (int generation)
 	return mono_atomic_load_i32 (generation == GENERATION_NURSERY ? &mono_gc_stats.minor_gc_count : &mono_gc_stats.major_gc_count);
 }
 
+/*
+ * sgen_gc_is_object_address:
+ *
+ *   Whenever PTR looks like the address of an object. The nursery is not scanned, so this can be wrong for
+ * an address inside it.
+ */
+gboolean
+sgen_gc_is_object_address (char *ptr)
+{
+	gboolean res;
+
+	if ((mword)ptr & (SGEN_ALLOC_ALIGN - 1))
+		return FALSE;
+	if (sgen_ptr_in_nursery (ptr)) {
+		/* The nursery can't be searched, but an object starts with its vtable, which is not in there */
+		char *vtable = (char *)SGEN_LOAD_VTABLE ((GCObject *)ptr);
+
+		return vtable && !sgen_ptr_in_nursery (vtable);
+	}
+	LOCK_GC;
+	/* The heap boundaries are only complete after the sweep */
+	sgen_major_collector.finish_sweeping ();
+	res = (mword)ptr >= lowest_heap_address && (mword)ptr < highest_heap_address &&
+		(sgen_los_is_valid_object (ptr) || sgen_major_collector.is_valid_object (ptr));
+	UNLOCK_GC;
+	return res;
+}
+
 size_t
 sgen_gc_get_used_size (void)
 {

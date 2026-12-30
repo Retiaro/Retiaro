@@ -930,6 +930,8 @@ int sgen_gc_collection_count (int generation);
 /* FIXME: what exactly does this return? */
 size_t sgen_gc_get_used_size (void)
 	MONO_PERMIT (need (sgen_lock_gc));
+gboolean sgen_gc_is_object_address (char *ptr)
+	MONO_PERMIT (need (sgen_lock_gc));
 size_t sgen_gc_get_total_heap_allocation (void);
 
 /* STW */

@@ -22,6 +22,7 @@
 #include "aot-runtime.h"
 #include "mini-runtime.h"
 #include <mono/utils/mono-error-internals.h>
+#include <mono/metadata/gc-internals.h>
 #include <mono/metadata/exception-internals.h>
 #include <mono/metadata/threads-types.h>
 #include <mono/metadata/reflection-internals.h>
@@ -842,6 +843,18 @@ mono_class_static_field_address (MonoDomain *domain, MonoClassField *field)
 		addr = (char*)mono_vtable_get_static_field_data (vtable) + field->offset;
 	}
 	return addr;
+}
+
+/*
+ * mono_object_from_address:
+ *
+ *   Return the object at PTR, or NULL if there is none. .NET Framework keeps such a value, but its garbage
+ * collector ignores what is outside of the heap.
+ */
+MonoObject*
+mono_object_from_address (gpointer ptr)
+{
+	return ptr && mono_gc_is_object_address (ptr) ? (MonoObject *)ptr : NULL;
 }
 
 gpointer

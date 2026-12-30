@@ -439,6 +439,12 @@ mono_gc_set_desktop_mode (void)
 }
 
 gboolean
+mono_gc_is_object_address (gpointer ptr)
+{
+	return TRUE;
+}
+
+gboolean
 mono_gc_is_moving (void)
 {
 	return FALSE;

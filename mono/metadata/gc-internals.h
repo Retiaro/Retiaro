@@ -319,6 +319,9 @@ void mono_gc_set_desktop_mode (void);
  */
 gboolean mono_gc_is_moving (void);
 
+/* Whenever PTR can be used as an object reference. Always true if the GC accepts any address. */
+gboolean mono_gc_is_object_address (gpointer ptr);
+
 typedef void* (*MonoGCLockedCallbackFunc) (void *data);
 
 void* mono_gc_invoke_with_gc_lock (MonoGCLockedCallbackFunc func, void *data);
