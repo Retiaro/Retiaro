@@ -189,6 +189,18 @@ static int inline_method (MonoCompile *cfg, MonoMethod *cmethod, MonoMethodSigna
 static MonoInst*
 convert_value (MonoCompile *cfg, MonoType *type, MonoInst *ins);
 
+static gboolean
+is_wrong_kind (MonoType *type, MonoInst *ins);
+
+static gboolean
+is_refused_kind (MonoType *type, MonoInst *ins);
+
+static gboolean
+is_long_from_address (MonoType *type, MonoInst *ins);
+
+static MonoInst*
+get_default_value (MonoCompile *cfg, MonoType *type);
+
 /* helper methods signatures */
 
 /* type loading helpers */
@@ -481,6 +493,22 @@ mini_set_inline_failure (MonoCompile *cfg, const char *msg)
 		} \
 	} while (0)
 
+/* Replace the value INS, which is about to be stored in a location of type TYPE, if it is of a wrong kind */
+#define CHECK_KIND(type,ins) do {	\
+		if (!dont_check_kinds && is_wrong_kind ((type), (ins))) {	\
+			(ins) = is_refused_kind ((type), (ins)) ? NULL : get_default_value (cfg, (type));	\
+			if (!(ins))	\
+				UNVERIFIED;	\
+		}	\
+	} while (0)
+
+/* The same for a return value, a field, an array element or a store to an address */
+#define CHECK_STORED_KIND(type,ins) do {	\
+		if (!dont_check_kinds && is_long_from_address ((type), (ins)))	\
+			UNVERIFIED;	\
+		CHECK_KIND ((type), (ins));	\
+	} while (0)
+
 /*
  * emit_float_condition:
  *
@@ -518,9 +546,44 @@ emit_float_condition (MonoCompile *cfg, MonoInst *ins, gboolean is_true)
 	return res;
 }
 
-/* Emit conversions so both operands of a binary opcode are of the same type */
+#if SIZEOF_REGISTER == 8
+/*
+ * widen_int32:
+ *
+ *   Extend INS, which is used with a 64 bit value by the opcode IL_OP. Like .NET Framework, this
+ * ignores the sign for unsigned comparisons (also for bne.un) and for unsigned overflow checks.
+ */
+static MonoInst*
+widen_int32 (MonoCompile *cfg, int il_op, MonoInst *ins, MonoStackType type)
+{
+	MonoInst *widen;
+	int opcode = OP_SEXT_I4;
+
+	switch (il_op) {
+	case MONO_CEE_BNE_UN:
+	case MONO_CEE_BGE_UN:
+	case MONO_CEE_BGT_UN:
+	case MONO_CEE_BLE_UN:
+	case MONO_CEE_BLT_UN:
+	case MONO_CEE_CGT_UN:
+	case MONO_CEE_CLT_UN:
+	case MONO_CEE_ADD_OVF_UN:
+	case MONO_CEE_SUB_OVF_UN:
+	case MONO_CEE_MUL_OVF_UN:
+		opcode = OP_ZEXT_I4;
+		break;
+	default:
+		break;
+	}
+	EMIT_NEW_UNALU (cfg, widen, opcode, alloc_preg (cfg), ins->dreg);
+	widen->type = type;
+	return widen;
+}
+#endif
+
+/* Emit conversions so both operands of the binary opcode IL_OP are of the same type */
 static void
-add_widen_op (MonoCompile *cfg, MonoInst *ins, MonoInst **arg1_ref, MonoInst **arg2_ref)
+add_widen_op (MonoCompile *cfg, int il_op, MonoInst *ins, MonoInst **arg1_ref, MonoInst **arg2_ref)
 {
 	MonoInst *arg1 = *arg1_ref;
 	MonoInst *arg2 = *arg2_ref;
@@ -550,13 +613,20 @@ add_widen_op (MonoCompile *cfg, MonoInst *ins, MonoInst **arg1_ref, MonoInst **a
 	}
 
 #if SIZEOF_REGISTER == 8
-	/* FIXME: Need to add many more cases */
-	if ((arg1)->type == STACK_PTR && (arg2)->type == STACK_I4) {
-		MonoInst *widen;
+	if (il_op == MONO_CEE_SHL || il_op == MONO_CEE_SHR || il_op == MONO_CEE_SHR_UN)
+		return;
+	if (arg2->type == STACK_I4 && (arg1->type == STACK_PTR || arg1->type == STACK_I8 || arg1->type == STACK_MP)) {
+		MonoInst *widen = widen_int32 (cfg, il_op, arg2, STACK_PTR);
 
-		int dr = alloc_preg (cfg);
-		EMIT_NEW_UNALU (cfg, widen, OP_SEXT_I4, dr, (arg2)->dreg);
-		(ins)->sreg2 = widen->dreg;
+		ins->sreg2 = widen->dreg;
+		/* The callers can use a constant as an immediate, which is sign extended */
+		if (widen->opcode != OP_SEXT_I4 || arg2->opcode != OP_ICONST)
+			*arg2_ref = widen;
+	} else if (arg1->type == STACK_I4 && (arg2->type == STACK_PTR || arg2->type == STACK_I8 || arg2->type == STACK_MP)) {
+		MonoInst *widen = widen_int32 (cfg, il_op, arg1, STACK_PTR);
+
+		ins->sreg1 = widen->dreg;
+		*arg1_ref = widen;
 	}
 #endif
 }
@@ -569,7 +639,7 @@ add_widen_op (MonoCompile *cfg, MonoInst *ins, MonoInst **arg1_ref, MonoInst **a
 		type_from_op (cfg, ins, sp [0], sp [1]);	\
 		CHECK_TYPE (ins);	\
 		/* Have to insert a widening op */		 \
-        add_widen_op (cfg, ins, &sp [0], &sp [1]);		 \
+        add_widen_op (cfg, (op), ins, &sp [0], &sp [1]);		 \
         ins->dreg = alloc_dreg ((cfg), (MonoStackType)(ins)->type); \
         MONO_ADD_INS ((cfg)->cbb, (ins)); \
         *sp++ = mono_decompose_opcode ((cfg), (ins));	\
@@ -578,6 +648,8 @@ add_widen_op (MonoCompile *cfg, MonoInst *ins, MonoInst **arg1_ref, MonoInst **a
 #define ADD_UNOP(op) do {	\
 		MONO_INST_NEW (cfg, ins, (op));	\
 		sp--;	\
+		if (sp [0]->type == STACK_VTYPE)	\
+			UNVERIFIED;	\
 		ins->sreg1 = sp [0]->dreg;	\
 		type_from_op (cfg, ins, sp [0], NULL);	\
 		CHECK_TYPE (ins);	\
@@ -592,7 +664,7 @@ add_widen_op (MonoCompile *cfg, MonoInst *ins, MonoInst **arg1_ref, MonoInst **a
 		MONO_INST_NEW(cfg, cmp, OP_COMPARE);	\
 		cmp->sreg1 = sp [0]->dreg;	\
 		cmp->sreg2 = sp [1]->dreg;	\
-		add_widen_op (cfg, cmp, &sp [0], &sp [1]);						\
+		add_widen_op (cfg, ins->opcode, cmp, &sp [0], &sp [1]);						\
 		type_from_op (cfg, cmp, sp [0], sp [1]);	\
 		CHECK_TYPE (cmp);	\
 		type_from_op (cfg, ins, sp [0], sp [1]);							\
@@ -966,11 +1038,11 @@ static const char
 bin_comp_table [STACK_MAX] [STACK_MAX] = {
 /*	Inv i  L  p  F  &  O  vt r4 */
 	{0},
-	{0, 1, 0, 1, 0, 1, 0, 0}, /* i, int32 */
-	{0, 0, 1,P1, 0,P1, 0, 0}, /* L, int64 */
-	{0, 1,P1, 1, 0, 2, 4, 0}, /* p, ptr */
+	{0, 1,P1, 1, 0, 1, 0, 0}, /* i, int32 */
+	{0,P1, 1,P1, 0,P1, 0, 0}, /* L, int64 */
+	{0, 1,P1, 1, 0, 1, 4, 0}, /* p, ptr */
 	{0, 0, 0, 0, 1, 0, 0, 0, 1}, /* F, R8 */
-	{0, 1,P1, 2, 0, 1, 0, 0}, /* &, managed pointer */
+	{0, 1,P1, 1, 0, 1, 0, 0}, /* &, managed pointer */
 	{0, 0, 0, 4, 0, 0, 3, 0}, /* O, reference */
 	{0, 0, 0, 0, 0, 0, 0, 0}, /* vt value type */
 	{0, 0, 0, 0, 1, 0, 0, 0, 1}, /* r, r4 */
@@ -1003,7 +1075,7 @@ binops_op_map [STACK_MAX] = {
 /* handles from CEE_NEG to CEE_CONV_U8 */
 static const guint16
 unops_op_map [STACK_MAX] = {
-	0, OP_INEG-CEE_NEG, OP_LNEG-CEE_NEG, OP_PNEG-CEE_NEG, OP_FNEG-CEE_NEG, OP_PNEG-CEE_NEG, 0, 0, OP_RNEG-CEE_NEG
+	0, OP_INEG-CEE_NEG, OP_LNEG-CEE_NEG, OP_PNEG-CEE_NEG, OP_FNEG-CEE_NEG, OP_PNEG-CEE_NEG, OP_PNEG-CEE_NEG, 0, OP_RNEG-CEE_NEG
 };
 
 /* handles from CEE_CONV_U2 to CEE_SUB_OVF_UN */
@@ -1015,13 +1087,13 @@ ovfops_op_map [STACK_MAX] = {
 /* handles from CEE_CONV_OVF_I1_UN to CEE_CONV_OVF_U_UN */
 static const guint16
 ovf2ops_op_map [STACK_MAX] = {
-	0, OP_ICONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN, OP_LCONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN, OP_PCONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN, OP_FCONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN, OP_PCONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN, 0, 0, OP_RCONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN
+	0, OP_ICONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN, OP_LCONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN, OP_PCONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN, OP_FCONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN, OP_PCONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN, OP_PCONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN, 0, OP_RCONV_TO_OVF_I1_UN-CEE_CONV_OVF_I1_UN
 };
 
 /* handles from CEE_CONV_OVF_I1 to CEE_CONV_OVF_U8 */
 static const guint16
 ovf3ops_op_map [STACK_MAX] = {
-	0, OP_ICONV_TO_OVF_I1-CEE_CONV_OVF_I1, OP_LCONV_TO_OVF_I1-CEE_CONV_OVF_I1, OP_PCONV_TO_OVF_I1-CEE_CONV_OVF_I1, OP_FCONV_TO_OVF_I1-CEE_CONV_OVF_I1, OP_PCONV_TO_OVF_I1-CEE_CONV_OVF_I1, 0, 0, OP_RCONV_TO_OVF_I1-CEE_CONV_OVF_I1
+	0, OP_ICONV_TO_OVF_I1-CEE_CONV_OVF_I1, OP_LCONV_TO_OVF_I1-CEE_CONV_OVF_I1, OP_PCONV_TO_OVF_I1-CEE_CONV_OVF_I1, OP_FCONV_TO_OVF_I1-CEE_CONV_OVF_I1, OP_PCONV_TO_OVF_I1-CEE_CONV_OVF_I1, OP_PCONV_TO_OVF_I1-CEE_CONV_OVF_I1, 0, OP_RCONV_TO_OVF_I1-CEE_CONV_OVF_I1
 };
 
 /* handles from CEE_BEQ to CEE_BLT_UN */
@@ -1136,8 +1208,12 @@ type_from_op (MonoCompile *cfg, MonoInst *ins, MonoInst *src1, MonoInst *src2)
 		ins->type = STACK_R8;
 		switch (src1->type) {
 		case STACK_I4:
-		case STACK_PTR:
 			ins->opcode = OP_ICONV_TO_R_UN;
+			break;
+		case STACK_PTR:
+		case STACK_MP:
+		case STACK_OBJ:
+			ins->opcode = TARGET_SIZEOF_VOID_P == 8 ? OP_LCONV_TO_R_UN : OP_ICONV_TO_R_UN;
 			break;
 		case STACK_I8:
 			ins->opcode = OP_LCONV_TO_R_UN; 
@@ -1696,6 +1772,12 @@ handle_stack_args (MonoCompile *cfg, MonoInst **sp, int count)
 	locals = bb->out_stack;
 	cfg->cbb = bb;
 	for (i = 0; i < count; ++i) {
+		if (is_wrong_kind (locals [i]->inst_vtype, sp [i]))
+			sp [i] = get_default_value (cfg, locals [i]->inst_vtype);
+		if (!sp [i]) {
+			cfg->unverifiable = TRUE;
+			return;
+		}
 		sp [i] = convert_value (cfg, locals [i]->inst_vtype, sp [i]);
 		EMIT_NEW_TEMPSTORE (cfg, inst, locals [i]->inst_c0, sp [i]);
 		inst->cil_code = sp [i]->cil_code;
@@ -1724,6 +1806,12 @@ handle_stack_args (MonoCompile *cfg, MonoInst **sp, int count)
 			}
 			if (outb->in_stack != locals) {
 				for (i = 0; i < count; ++i) {
+					if (is_wrong_kind (outb->in_stack [i]->inst_vtype, sp [i]))
+						sp [i] = get_default_value (cfg, outb->in_stack [i]->inst_vtype);
+					if (!sp [i]) {
+						cfg->unverifiable = TRUE;
+						return;
+					}
 					sp [i] = convert_value (cfg, outb->in_stack [i]->inst_vtype, sp [i]);
 					EMIT_NEW_TEMPSTORE (cfg, inst, outb->in_stack [i]->inst_c0, sp [i]);
 					inst->cil_code = sp [i]->cil_code;
@@ -1895,6 +1983,25 @@ emit_pop_lmf (MonoCompile *cfg)
 }
 
 /*
+ * has_other_layout:
+ *
+ *   Whenever INS is a struct which can't be used as a TYPE without convert_struct (): it has another
+ * size, or only one of them is in a SIMD register.
+ */
+static gboolean
+has_other_layout (MonoCompile *cfg, MonoType *type, MonoInst *ins)
+{
+	MonoClass *klass;
+
+	if (ins->type != STACK_VTYPE || !ins->klass)
+		return FALSE;
+	klass = mono_class_from_mono_type_internal (type);
+	if (klass == ins->klass || mini_is_gsharedvt_variable_klass (klass) || mini_is_gsharedvt_variable_klass (ins->klass))
+		return FALSE;
+	return m_class_is_simd_type (klass) != m_class_is_simd_type (ins->klass) || mono_class_value_size (klass, NULL) != mono_class_value_size (ins->klass, NULL);
+}
+
+/*
  * target_type_is_incompatible:
  * @cfg: MonoCompile context
  *
@@ -1912,22 +2019,9 @@ target_type_is_incompatible (MonoCompile *cfg, MonoType *target, MonoInst *arg)
 	MonoClass *klass;
 
 	if (target->byref) {
-		/* FIXME: check that the pointed to types match */
-		if (arg->type == STACK_MP) {
-			/* This is needed to handle gshared types + ldaddr. We lower the types so we can handle enums and other typedef-like types. */
-			MonoClass *target_class_lowered = mono_class_from_mono_type_internal (mini_get_underlying_type (m_class_get_byval_arg (mono_class_from_mono_type_internal (target))));
-			MonoClass *source_class_lowered = mono_class_from_mono_type_internal (mini_get_underlying_type (m_class_get_byval_arg (arg->klass)));
-
-			/* if the target is native int& or X* or same type */
-			if (target->type == MONO_TYPE_I || target->type == MONO_TYPE_PTR || target_class_lowered == source_class_lowered)
-				return 0;
-
-			/* Both are primitive type byrefs and the source points to a larger type that the destination */
-			if (MONO_TYPE_IS_PRIMITIVE_SCALAR (m_class_get_byval_arg (target_class_lowered)) && MONO_TYPE_IS_PRIMITIVE_SCALAR (m_class_get_byval_arg (source_class_lowered)) &&
-				mono_class_instance_size (target_class_lowered) <= mono_class_instance_size (source_class_lowered))
-				return 0;
-			return 1;
-		}
+		/* .NET Framework doesn't check that the types match */
+		if (arg->type == STACK_MP)
+			return 0;
 		if (arg->type == STACK_PTR)
 			return 0;
 		if (arg->type == STACK_OBJ && MONO_TYPE_IS_PRIMITIVE_SCALAR (target))
@@ -2048,40 +2142,183 @@ target_type_is_incompatible (MonoCompile *cfg, MonoType *target, MonoInst *arg)
 	return 1;
 }
 
+static MonoInst*
+emit_conversion (MonoCompile *cfg, MonoInst *ins, int opcode, MonoStackType type)
+{
+	MonoInst *conv;
+
+	MONO_INST_NEW (cfg, conv, opcode);
+	conv->sreg1 = ins->dreg;
+	conv->dreg = alloc_dreg (cfg, type);
+	conv->type = type;
+	MONO_ADD_INS (cfg->cbb, conv);
+	return mono_decompose_opcode (cfg, conv);
+}
+
+/*
+ * convert_struct:
+ *
+ *   Return a struct of type TYPE with the first bytes of the struct INS, followed by zeros if it is
+ * larger. .NET Framework copies what comes after INS in memory instead.
+ */
+static MonoInst*
+convert_struct (MonoCompile *cfg, MonoType *type, MonoInst *ins)
+{
+	MonoClass *klass = mono_class_from_mono_type_internal (type);
+	MonoInst *from = mono_compile_create_var (cfg, m_class_get_byval_arg (ins->klass), OP_LOCAL);
+	MonoInst *to = mono_compile_create_var (cfg, type, OP_LOCAL);
+	MonoInst *res, *from_address, *to_address, *size_ins;
+	const int size = MIN (mono_class_value_size (ins->klass, NULL), mono_class_value_size (klass, NULL));
+
+	EMIT_NEW_TEMPSTORE (cfg, res, from->inst_c0, ins);
+	EMIT_NEW_VARLOADA (cfg, from_address, from, from->inst_vtype);
+	EMIT_NEW_VARLOADA (cfg, to_address, to, to->inst_vtype);
+	mini_emit_initobj (cfg, to_address, NULL, klass);
+	EMIT_NEW_ICONST (cfg, size_ins, size);
+	mini_emit_memory_copy_bytes (cfg, to_address, from_address, size_ins, MONO_INST_UNALIGNED);
+	EMIT_NEW_TEMPLOAD (cfg, res, to->inst_c0);
+	return res;
+}
+
 /*
  * convert_value:
  *
- *   Emit some implicit conversions which are not part of the .net spec, but are allowed by MS.NET.
+ *   Convert INS so it can be stored in a location of type TYPE. Like .NET Framework, this also accepts
+ * an integer or a struct of another size, and it lets object references and addresses pass for each other.
  */
 static MonoInst*
 convert_value (MonoCompile *cfg, MonoType *type, MonoInst *ins)
 {
-	if (!cfg->r4fp)
-		return ins;
+	const gboolean is_64bit = TARGET_SIZEOF_VOID_P == 8;
+	const gboolean is_byref = type->byref;
+	MonoInst *res;
+
+	if (ins->type == STACK_VTYPE)
+		return mini_type_is_vtype (type) && has_other_layout (cfg, type, ins) ? convert_struct (cfg, type, ins) : ins;
+
 	type = mini_get_underlying_type (type);
 	switch (type->type) {
 	case MONO_TYPE_R4:
-		if (ins->type == STACK_R8) {
-			int dreg = alloc_freg (cfg);
-			MonoInst *conv;
-			EMIT_NEW_UNALU (cfg, conv, OP_FCONV_TO_R4, dreg, ins->dreg);
-			conv->type = STACK_R4;
-			return conv;
-		}
+		if (cfg->r4fp && ins->type == STACK_R8)
+			return emit_conversion (cfg, ins, OP_FCONV_TO_R4, STACK_R4);
 		break;
 	case MONO_TYPE_R8:
-		if (ins->type == STACK_R4) {
-			int dreg = alloc_freg (cfg);
-			MonoInst *conv;
-			EMIT_NEW_UNALU (cfg, conv, OP_RCONV_TO_R8, dreg, ins->dreg);
-			conv->type = STACK_R8;
-			return conv;
-		}
+		if (cfg->r4fp && ins->type == STACK_R4)
+			return emit_conversion (cfg, ins, OP_RCONV_TO_R8, STACK_R8);
+		break;
+	case MONO_TYPE_I1:
+	case MONO_TYPE_U1:
+	case MONO_TYPE_I2:
+	case MONO_TYPE_U2:
+	case MONO_TYPE_I4:
+	case MONO_TYPE_U4:
+		if (ins->type == STACK_I8 || (is_64bit && (ins->type == STACK_OBJ || ins->type == STACK_MP)))
+			return emit_conversion (cfg, ins, OP_LCONV_TO_I4, STACK_I4);
+		if (ins->type == STACK_OBJ || ins->type == STACK_MP)
+			return emit_conversion (cfg, ins, OP_MOVE, STACK_I4);
+		break;
+	case MONO_TYPE_I8:
+	case MONO_TYPE_U8:
+		if (ins->type == STACK_I4 || (!is_64bit && (ins->type == STACK_PTR || ins->type == STACK_OBJ || ins->type == STACK_MP)))
+			return emit_conversion (cfg, ins, OP_ICONV_TO_I8, STACK_I8);
+		if (ins->type == STACK_OBJ || ins->type == STACK_MP)
+			return emit_conversion (cfg, ins, OP_MOVE, STACK_I8);
+		break;
+	case MONO_TYPE_I:
+	case MONO_TYPE_U:
+	case MONO_TYPE_PTR:
+	case MONO_TYPE_FNPTR:
+		if (ins->type == STACK_I8 && !is_64bit)
+			return emit_conversion (cfg, ins, OP_LCONV_TO_I4, STACK_PTR);
+		if (ins->type == STACK_I4 && (is_byref || is_64bit))
+			return emit_conversion (cfg, ins, is_64bit ? OP_ICONV_TO_I8 : OP_MOVE, STACK_PTR);
+		if (ins->type == STACK_OBJ || (ins->type == STACK_I8 && is_byref))
+			return emit_conversion (cfg, ins, OP_MOVE, STACK_PTR);
 		break;
 	default:
+		if (!mini_type_is_reference (type) || ins->type == STACK_OBJ)
+			break;
+		if (ins->type == STACK_I4 && is_64bit)
+			ins = emit_conversion (cfg, ins, OP_ICONV_TO_I8, STACK_PTR);
+		else if (ins->type == STACK_I8 && !is_64bit)
+			ins = emit_conversion (cfg, ins, OP_LCONV_TO_I4, STACK_PTR);
+		if (ins->type == STACK_I4 || ins->type == STACK_I8 || ins->type == STACK_PTR || ins->type == STACK_MP) {
+			res = emit_conversion (cfg, ins, OP_MOVE, STACK_OBJ);
+			res->klass = mono_class_from_mono_type_internal (type);
+			return res;
+		}
 		break;
 	}
 	return ins;
+}
+
+/*
+ * is_wrong_kind:
+ *
+ *   Whenever INS can't be stored in a location of type TYPE after convert_value (), because only one
+ * of them is a struct or a floating point value.
+ */
+static gboolean
+is_wrong_kind (MonoType *type, MonoInst *ins)
+{
+	gboolean is_float;
+
+	if (mini_type_is_vtype (type) != (ins->type == STACK_VTYPE))
+		return TRUE;
+	type = mini_get_underlying_type (type);
+	is_float = type->type == MONO_TYPE_R4 || type->type == MONO_TYPE_R8;
+	return is_float != (ins->type == STACK_R4 || ins->type == STACK_R8);
+}
+
+/*
+ * is_refused_kind:
+ *
+ *   Whenever .NET Framework refuses to store INS in a location of type TYPE when is_wrong_kind () is
+ * true. Only the 32 bit version refuses some of these.
+ */
+static gboolean
+is_refused_kind (MonoType *type, MonoInst *ins)
+{
+	type = mini_get_underlying_type (type);
+	if (TARGET_SIZEOF_VOID_P == 8)
+		return FALSE;
+	if (ins->type == STACK_VTYPE)
+		return !mini_type_is_reference (type);
+	return ins->type == STACK_R8 && (type->type == MONO_TYPE_I8 || type->type == MONO_TYPE_U8);
+}
+
+/*
+ * is_long_from_address:
+ *
+ *   Whenever INS is a managed address and TYPE is an int64. The 32 bit .NET Framework only accepts
+ * this for local variables and arguments.
+ */
+static gboolean
+is_long_from_address (MonoType *type, MonoInst *ins)
+{
+	type = mini_get_underlying_type (type);
+	return TARGET_SIZEOF_VOID_P == 4 && ins->type == STACK_MP && (type->type == MONO_TYPE_I8 || type->type == MONO_TYPE_U8);
+}
+
+/*
+ * get_default_value:
+ *
+ *   Return the value to store in a location of type TYPE when the one on the stack is of a wrong
+ * kind. .NET Framework uses what is in a register or in memory at this moment; this is always zero.
+ * Return NULL if there is no such value.
+ */
+static MonoInst*
+get_default_value (MonoCompile *cfg, MonoType *type)
+{
+	MonoInst *var, *res;
+
+	if (type->type == MONO_TYPE_VOID || mini_is_gsharedvt_type (type))
+		return NULL;
+
+	var = mono_compile_create_var (cfg, type, OP_LOCAL);
+	mini_emit_init_rvar (cfg, var->dreg, type);
+	EMIT_NEW_TEMPLOAD (cfg, res, var->inst_c0);
+	return res;
 }
 
 /*
@@ -6004,21 +6241,23 @@ typedef struct _MonoOpcodeInfo {
 	guint constant : 4; // private
 	gint  pops     : 3; // public -1 means variable
 	gint  pushes   : 3; // public -1 means variable
+	guint int_pops : 2; // public How many of the first operands are an integer, an address or a reference
 } MonoOpcodeInfo;
 
 static const MonoOpcodeInfo*
 mono_opcode_decode (guchar *ip, guint op_size, MonoOpcodeEnum il_op, MonoOpcodeParameter *parameter)
 {
+#define INT_POP 8
 #define Push0 (0)
 #define Pop0 (0)
 #define Push1 (1)
 #define Pop1 (1)
 #define PushI (1)
-#define PopI (1)
+#define PopI (1 + INT_POP)
 #define PushI8 (1)
 #define PopI8 (1)
 #define PushRef (1)
-#define PopRef (1)
+#define PopRef (1 + INT_POP)
 #define PushR4 (1)
 #define PopR4 (1)
 #define PushR8 (1)
@@ -6027,7 +6266,7 @@ mono_opcode_decode (guchar *ip, guint op_size, MonoOpcodeEnum il_op, MonoOpcodeP
 #define VarPop (-1)
 
 	static const MonoOpcodeInfo mono_opcode_info [ ] = {
-#define OPDEF(name, str, pops, pushes, param, param_constant, a, b, c, flow) {param_constant + 1, pops, pushes },
+#define OPDEF(name, str, pops, pushes, param, param_constant, a, b, c, flow) {param_constant + 1, (pops) < 0 ? -1 : (pops) % INT_POP, pushes, (pops) < 0 ? 0 : (pops) / INT_POP },
 #include "mono/cil/opcode.def"
 #undef OPDEF
 	};
@@ -6048,6 +6287,7 @@ mono_opcode_decode (guchar *ip, guint op_size, MonoOpcodeEnum il_op, MonoOpcodeP
 #undef PopR8
 #undef VarPush
 #undef VarPop
+#undef INT_POP
 
 	gint32 delta;
 	guchar *next_ip = ip + op_size;
@@ -6172,7 +6412,7 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 	int breakpoint_id = 0;
 	guint num_args;
 	GSList *class_inits = NULL;
-	gboolean dont_verify, dont_verify_stloc, readonly = FALSE;
+	gboolean dont_verify, dont_verify_stloc, dont_check_kinds, readonly = FALSE;
 	int context_used;
 	gboolean init_locals, seq_points, skip_dead_blocks;
 	gboolean sym_seq_points = FALSE;
@@ -6286,6 +6526,9 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 		MonoMethodInflated *imethod = (MonoMethodInflated *) method_definition;
 		method_definition = imethod->declaring;
 	}
+
+	/* The JIT can't handle values of a wrong kind, so this doesn't depend on SkipVerification */
+	dont_check_kinds = dont_verify || (method->wrapper_type != MONO_WRAPPER_NONE && method->wrapper_type != MONO_WRAPPER_DYNAMIC_METHOD);
 
 	/* SkipVerification is not allowed if core-clr is enabled */
 	if (!dont_verify && mini_assembly_can_skip_verification (cfg->domain, method)) {
@@ -6818,6 +7061,23 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 		}
 		if (pops >= 0)
 			CHECK_STACK (pops);
+		if (info->int_pops && !dont_check_kinds &&
+			il_op != MONO_CEE_BRTRUE && il_op != MONO_CEE_BRTRUE_S && il_op != MONO_CEE_BRFALSE && il_op != MONO_CEE_BRFALSE_S) {
+			for (guint j = 0; j < info->int_pops; ++j) {
+				MonoInst **arg = &sp [(int)j - pops];
+
+				if ((*arg)->type == STACK_VTYPE) {
+					if (il_op == MONO_CEE_LDFLD)
+						continue;
+					UNVERIFIED;
+				}
+				CHECK_KIND (mono_get_int_type (), *arg);
+#if SIZEOF_REGISTER == 4
+				if ((*arg)->type == STACK_I8)
+					*arg = convert_value (cfg, mono_get_int_type (), *arg);
+#endif
+			}
+		}
 
 		switch (il_op) {
 		case MONO_CEE_NOP:
@@ -6882,6 +7142,7 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 		case MONO_CEE_STLOC:
 			CHECK_LOCAL (n);
 			--sp;
+			CHECK_KIND (header->locals [n], *sp);
 			*sp = convert_value (cfg, header->locals [n], *sp);
 			if (!dont_verify_stloc && target_type_is_incompatible (cfg, header->locals [n], *sp))
 				UNVERIFIED;
@@ -6899,6 +7160,7 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 		case MONO_CEE_STARG:
 			--sp;
 			CHECK_ARG (n);
+			CHECK_KIND (param_types [n], *sp);
 			*sp = convert_value (cfg, param_types [n], *sp);
 			if (!dont_verify_stloc && target_type_is_incompatible (cfg, param_types [n], *sp))
 				UNVERIFIED;
@@ -7200,6 +7462,11 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 			//g_assert (!virtual_ || fsig->hasthis);
 
 			sp -= n;
+
+			for (i = 0; i < fsig->param_count; ++i) {
+				CHECK_KIND (fsig->params [i], sp [i + fsig->hasthis]);
+				sp [i + fsig->hasthis] = convert_value (cfg, fsig->params [i], sp [i + fsig->hasthis]);
+			}
 
 			if (!(cfg->method->wrapper_type && cfg->method->wrapper_type != MONO_WRAPPER_DYNAMIC_METHOD) && check_call_signature (cfg, fsig, sp)) {
 				if (break_on_unverified ())
@@ -7518,8 +7785,10 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 					goto call_end;
 			}
 
-			for (int i = 0; i < fsig->param_count; ++i)
+			for (int i = 0; i < fsig->param_count; ++i) {
+				CHECK_KIND (fsig->params [i], sp [i + fsig->hasthis]);
 				sp [i + fsig->hasthis] = convert_value (cfg, fsig->params [i], sp [i + fsig->hasthis]);
+			}
 
 			if (check_call_signature (cfg, fsig, sp)) {
 				if (break_on_unverified ())
@@ -8241,6 +8510,7 @@ calli_end:
 					MonoInst *store;
 					CHECK_STACK (1);
 					--sp;
+					CHECK_STORED_KIND (ret_type, *sp);
 					*sp = convert_value (cfg, ret_type, *sp);
 
 					if ((method->wrapper_type == MONO_WRAPPER_DYNAMIC_METHOD || method->wrapper_type == MONO_WRAPPER_NONE) && target_type_is_incompatible (cfg, ret_type, *sp))
@@ -8281,6 +8551,7 @@ calli_end:
 					g_assert (!return_var);
 					CHECK_STACK (1);
 					--sp;
+					CHECK_STORED_KIND (ret_type, *sp);
 					*sp = convert_value (cfg, ret_type, *sp);
 
 					if ((method->wrapper_type == MONO_WRAPPER_DYNAMIC_METHOD || method->wrapper_type == MONO_WRAPPER_NONE) && target_type_is_incompatible (cfg, ret_type, *sp))
@@ -8439,7 +8710,7 @@ calli_end:
 
 			n = read32 (ip + 1);
 			--sp;
-			src1 = sp [0];
+			src1 = convert_value (cfg, mono_get_int32_type (), sp [0]);
 			if ((src1->type != STACK_I4) && (src1->type != STACK_PTR)) 
 				UNVERIFIED;
 
@@ -8568,8 +8839,12 @@ calli_end:
 				/* stind.ref must only be used with object references. */
 				UNVERIFIED;
 			}
-			if (il_op == MONO_CEE_STIND_R4 && sp [1]->type == STACK_R8)
-				sp [1] = convert_value (cfg, m_class_get_byval_arg (mono_defaults.single_class), sp [1]);
+			if (il_op != MONO_CEE_STIND_REF) {
+				MonoType *stind_type = m_class_get_byval_arg (stind_to_type (il_op));
+
+				CHECK_STORED_KIND (stind_type, sp [1]);
+				sp [1] = convert_value (cfg, stind_type, sp [1]);
+			}
 			mini_emit_memory_store (cfg, m_class_get_byval_arg (stind_to_type (il_op)), sp [0], sp [1], ins_flag);
 			ins_flag = 0;
 			inline_costs += 1;
@@ -8615,11 +8890,15 @@ calli_end:
 		case MONO_CEE_SHR_UN: {
 			MONO_INST_NEW (cfg, ins, il_op);
 			sp -= 2;
+#if SIZEOF_REGISTER == 4
+			if (sp [1]->type == STACK_I8 && (il_op == MONO_CEE_SHL || il_op == MONO_CEE_SHR || il_op == MONO_CEE_SHR_UN))
+				sp [1] = convert_value (cfg, mono_get_int32_type (), sp [1]);
+#endif
 			ins->sreg1 = sp [0]->dreg;
 			ins->sreg2 = sp [1]->dreg;
 			type_from_op (cfg, ins, sp [0], sp [1]);
 			CHECK_TYPE (ins);
-			add_widen_op (cfg, ins, &sp [0], &sp [1]);
+			add_widen_op (cfg, il_op, ins, &sp [0], &sp [1]);
 			ins->dreg = alloc_dreg ((cfg), (MonoStackType)(ins)->type);
 
 			/* Use the immediate opcodes if possible */
@@ -8984,8 +9263,10 @@ calli_end:
 				sp [1] = sp [0];
 			}
 
-			for (int i = 0; i < fsig->param_count; ++i)
+			for (int i = 0; i < fsig->param_count; ++i) {
+				CHECK_KIND (fsig->params [i], sp [i + fsig->hasthis]);
 				sp [i + fsig->hasthis] = convert_value (cfg, fsig->params [i], sp [i + fsig->hasthis]);
+			}
 
 			/* check_call_signature () requires sp[0] to be set */
 			this_ins.type = STACK_OBJ;
@@ -9511,6 +9792,11 @@ calli_end:
 				is_instance = FALSE;
 			}
 
+			if (il_op == MONO_CEE_STSFLD) {
+				CHECK_STORED_KIND (ftype, store_val);
+				store_val = convert_value (cfg, ftype, store_val);
+			}
+
 			context_used = mini_class_check_context_used (cfg, klass);
 
 			if (il_op == MONO_CEE_LDSFLD) {
@@ -9527,6 +9813,7 @@ calli_end:
 				g_assert (field->offset);
 			foffset = m_class_is_valuetype (klass) ? field->offset - MONO_ABI_SIZEOF (MonoObject): field->offset;
 			if (il_op == MONO_CEE_STFLD) {
+				CHECK_STORED_KIND (field->type, sp [1]);
 				sp [1] = convert_value (cfg, field->type, sp [1]);
 				if (target_type_is_incompatible (cfg, field->type, sp [1]))
 					UNVERIFIED;
@@ -10022,7 +10309,8 @@ field_access_end:
 			klass = mini_get_class (method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 
-			/* FIXME: should check item at sp [1] is compatible with the type of the store. */
+			CHECK_STORED_KIND (m_class_get_byval_arg (klass), sp [1]);
+			sp [1] = convert_value (cfg, m_class_get_byval_arg (klass), sp [1]);
 			mini_emit_memory_store (cfg, m_class_get_byval_arg (klass), sp [0], sp [1], ins_flag);
 			ins_flag = 0;
 			inline_costs += 1;
@@ -10267,6 +10555,7 @@ field_access_end:
 			if (sp [0]->type != STACK_OBJ)
 				UNVERIFIED;
 
+			CHECK_STORED_KIND (m_class_get_byval_arg (klass), sp [2]);
 			sp [2] = convert_value (cfg, m_class_get_byval_arg (klass), sp [2]);
 			mini_emit_array_store (cfg, klass, sp, TRUE);
 
@@ -10276,6 +10565,9 @@ field_access_end:
 		case MONO_CEE_CKFINITE: {
 			MONO_EMIT_NEW_IMPLICIT_EXCEPTION (cfg);
 			--sp;
+			if (TARGET_SIZEOF_VOID_P == 4 && is_wrong_kind (m_class_get_byval_arg (mono_defaults.double_class), sp [0]))
+				UNVERIFIED;
+			CHECK_KIND (m_class_get_byval_arg (mono_defaults.double_class), sp [0]);
 
 			if (cfg->llvm_only) {
 				MonoInst *iargs [1];
@@ -11190,7 +11482,7 @@ mono_ldptr:
 			cmp->sreg2 = arg2->dreg;
 			type_from_op (cfg, cmp, arg1, arg2);
 			CHECK_TYPE (cmp);
-			add_widen_op (cfg, cmp, &arg1, &arg2);
+			add_widen_op (cfg, il_op, cmp, &arg1, &arg2);
 			if ((arg1->type == STACK_I8) || ((TARGET_SIZEOF_VOID_P == 8) && ((arg1->type == STACK_PTR) || (arg1->type == STACK_OBJ) || (arg1->type == STACK_MP))))
 				cmp->opcode = OP_LCOMPARE;
 			else if (arg1->type == STACK_R4)
@@ -11203,6 +11495,7 @@ mono_ldptr:
 			ins->type = STACK_I4;
 			ins->dreg = alloc_dreg (cfg, (MonoStackType)ins->type);
 			type_from_op (cfg, ins, arg1, arg2);
+			ins->type = STACK_I4;
 
 			if (cmp->opcode == OP_FCOMPARE || cmp->opcode == OP_RCOMPARE) {
 				/*

@@ -1,4 +1,4 @@
-// Test that calli does signature checking
+// Test that calli accepts an argument of another type, like .NET Framework
 
 .assembly extern mscorlib{}
 .assembly calli_sig_check{}
@@ -14,7 +14,7 @@
 {
 	.maxstack 16
 
-	ldc.r4 1.13
+	ldc.i4.0
 	ldftn int32 calli_sig_check(string)
 	calli int32(string)
 	ret
@@ -35,9 +35,9 @@
 	}
 
 	L0:
-		ldc.i4.1
+		ldc.i4.0
 		ret
 	L1:
-		ldc.i4.0
+		ldc.i4.1
 		ret
 }
