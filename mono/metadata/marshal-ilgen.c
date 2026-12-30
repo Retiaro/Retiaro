@@ -2712,6 +2712,23 @@ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 				}
 			}
 			else if (eklass == mono_defaults.string_class) {
+				gboolean need_free2;
+				MonoMarshalConv conv = mono_marshal_get_ptr_to_string_conv (m->piinfo, spec, &need_free2);
+
+				if (need_convert && !t->byref && conv != MONO_MARSHAL_CONV_INVALID) {
+					/* dest */
+					mono_mb_emit_ldarg (mb, argnum);
+					mono_mb_emit_ldloc (mb, index_var);
+
+					/* src */
+					mono_mb_emit_ldloc (mb, src_ptr);
+					mono_mb_emit_byte (mb, CEE_LDIND_I);
+
+					mono_mb_emit_icall_id (mb, conv_to_icall (conv, NULL));
+					mono_mb_emit_byte (mb, CEE_STELEM_REF);
+					need_free = TRUE;
+				}
+
 				if (need_free) {
 					/* src */
 					mono_mb_emit_ldloc (mb, src_ptr);
@@ -4943,7 +4960,10 @@ emit_marshal_vtype_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 					g_assert (to_oadate);
 				MONO_STATIC_POINTER_INIT_END (MonoMethod, to_oadate)
 
-				mono_mb_emit_ldarg_addr (mb, argnum);
+				if (t->byref)
+					mono_mb_emit_ldarg (mb, argnum);
+				else
+					mono_mb_emit_ldarg_addr (mb, argnum);
 				mono_mb_emit_managed_call (mb, to_oadate, NULL);
 				mono_mb_emit_stloc (mb, conv_arg);
 			}
@@ -5134,6 +5154,34 @@ emit_marshal_vtype_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 
 		conv_arg = mono_mb_add_local (mb, m_class_get_byval_arg (klass));
 
+		if (klass == date_time_class) {
+			/* Convert from an OLE DATE type */
+
+			if (!t->byref)
+				*conv_arg_type = double_type;
+
+			if ((t->attrs & PARAM_ATTRIBUTE_OUT) && !(t->attrs & PARAM_ATTRIBUTE_IN))
+				break;
+
+			MONO_STATIC_POINTER_INIT (MonoMethod, managed_from_oadate)
+				managed_from_oadate = get_method_nofail (date_time_class, "FromOADate", 1, 0);
+				g_assert (managed_from_oadate);
+			MONO_STATIC_POINTER_INIT_END (MonoMethod, managed_from_oadate)
+
+			mono_mb_emit_ldarg (mb, argnum);
+			if (t->byref) {
+				pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
+				mono_mb_emit_ldarg (mb, argnum);
+				mono_mb_emit_byte (mb, CEE_LDIND_R8);
+			}
+			mono_mb_emit_managed_call (mb, managed_from_oadate, NULL);
+			mono_mb_emit_stloc (mb, conv_arg);
+
+			if (t->byref)
+				mono_mb_patch_branch (mb, pos);
+			break;
+		}
+
 		if (t->attrs & PARAM_ATTRIBUTE_OUT)
 			break;
 
@@ -5167,6 +5215,23 @@ emit_marshal_vtype_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 		/* Check for null */
 		mono_mb_emit_ldarg (mb, argnum);
 		pos2 = mono_mb_emit_branch (mb, CEE_BRFALSE);
+
+		if (klass == date_time_class) {
+			/* Convert it to an OLE DATE type */
+
+			MONO_STATIC_POINTER_INIT (MonoMethod, managed_to_oadate)
+				managed_to_oadate = get_method_nofail (date_time_class, "ToOADate", 0, 0);
+				g_assert (managed_to_oadate);
+			MONO_STATIC_POINTER_INIT_END (MonoMethod, managed_to_oadate)
+
+			mono_mb_emit_ldarg (mb, argnum);
+			mono_mb_emit_ldloc_addr (mb, conv_arg);
+			mono_mb_emit_managed_call (mb, managed_to_oadate, NULL);
+			mono_mb_emit_byte (mb, CEE_STIND_R8);
+
+			mono_mb_patch_branch (mb, pos2);
+			break;
+		}
 
 		/* Set src */
 		mono_mb_emit_ldloc_addr (mb, conv_arg);
