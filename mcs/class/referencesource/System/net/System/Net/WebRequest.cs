@@ -901,7 +901,11 @@ namespace System.Net {
             catch (NotImplementedException) { }
 
             // Preserve context for authentication
-            if (ExecutionContext.IsFlowSuppressed() 
+            if ((ExecutionContext.IsFlowSuppressed()
+#if MONO
+                || IsImpersonating()
+#endif
+                )
                 && (UseDefaultCredentials || Credentials != null
                     || (proxy != null && proxy.Credentials != null)))
             {
@@ -938,7 +942,11 @@ namespace System.Net {
             catch (NotImplementedException) { }
 
             // Preserve context for authentication
-            if (ExecutionContext.IsFlowSuppressed()
+            if ((ExecutionContext.IsFlowSuppressed()
+#if MONO
+                || IsImpersonating()
+#endif
+                )
                 && (UseDefaultCredentials || Credentials != null
                     || (proxy != null && proxy.Credentials != null)))
             {
@@ -965,6 +973,17 @@ namespace System.Net {
                     this.EndGetResponse, null));
             }
         }
+
+#if MONO
+        // The execution context does not carry the impersonation to other threads.
+        private static bool IsImpersonating()
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+                return false;
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent(true))
+                return identity != null;
+        }
+#endif
 
         // Security: We need an assert for a call into WindowsIdentity.GetCurrent
         [SecuritySafeCritical]

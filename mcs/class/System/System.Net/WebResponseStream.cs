@@ -196,7 +196,9 @@ namespace System.Net
 		bool CheckAuthHeader (string headerName)
 		{
 			var authHeader = Headers[headerName];
-			return (authHeader != null && authHeader.IndexOf ("NTLM", StringComparison.Ordinal) != -1);
+			return authHeader != null &&
+				(authHeader.IndexOf ("NTLM", StringComparison.OrdinalIgnoreCase) != -1 ||
+				 authHeader.IndexOf ("Negotiate", StringComparison.OrdinalIgnoreCase) != -1);
 		}
 
 		bool ExpectContent {

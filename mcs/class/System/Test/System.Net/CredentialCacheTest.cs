@@ -117,6 +117,24 @@ public class CredentialCacheTest
 		result = c.GetCredential (new Uri("http://www.contoso.com"), "Basic");
 		Assert.IsTrue (result == null, "#21");		
 	}
+
+	[Test]
+	public void DefaultCredentials ()
+	{
+		if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+			Assert.Ignore ("Windows only.");
+
+		var uri = new Uri ("http://www.contoso.com/");
+		var cache = new CredentialCache ();
+		foreach (string type in new [] { "NTLM", "negotiate", "Kerberos" }) {
+			cache.Add (uri, type, CredentialCache.DefaultNetworkCredentials);
+			Assert.AreSame (CredentialCache.DefaultNetworkCredentials, cache.GetCredential (uri, type), type);
+			cache.Add ("www.contoso.com", 25, type, CredentialCache.DefaultNetworkCredentials);
+			Assert.AreSame (CredentialCache.DefaultNetworkCredentials, cache.GetCredential ("www.contoso.com", 25, type), type + " host");
+		}
+		Assert.Throws<ArgumentException> (() => cache.Add (uri, "Basic", CredentialCache.DefaultNetworkCredentials), "Basic");
+		Assert.Throws<ArgumentException> (() => cache.Add ("www.contoso.com", 25, "Basic", CredentialCache.DefaultNetworkCredentials), "Basic host");
+	}
 }
 
 }

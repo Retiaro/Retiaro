@@ -63,7 +63,12 @@ namespace System.Net {
                 throw new ArgumentNullException("authType");
             }
             if ((cred is SystemNetworkCredential)
-#if !FEATURE_PAL
+#if MONO
+                && !(SspiServerContext.IsSupported &&
+                     ((string.Compare(authType, "NTLM", StringComparison.OrdinalIgnoreCase)==0)
+                      || (string.Compare(authType, "Kerberos", StringComparison.OrdinalIgnoreCase)==0)
+                      || (string.Compare(authType, "Negotiate", StringComparison.OrdinalIgnoreCase)==0)))
+#elif !FEATURE_PAL
                 && !((string.Compare(authType, NtlmClient.AuthType, StringComparison.OrdinalIgnoreCase)==0)
                      || (DigestClient.WDigestAvailable && (string.Compare(authType, DigestClient.AuthType, StringComparison.OrdinalIgnoreCase)==0))
                      || (string.Compare(authType, KerberosClient.AuthType, StringComparison.OrdinalIgnoreCase)==0)
@@ -106,7 +111,12 @@ namespace System.Net {
                 throw new ArgumentOutOfRangeException("port");
             }
             if ((credential is SystemNetworkCredential)
-#if !FEATURE_PAL
+#if MONO
+                && !(SspiServerContext.IsSupported &&
+                     ((string.Compare(authenticationType, "NTLM", StringComparison.OrdinalIgnoreCase)==0)
+                      || (string.Compare(authenticationType, "Kerberos", StringComparison.OrdinalIgnoreCase)==0)
+                      || (string.Compare(authenticationType, "Negotiate", StringComparison.OrdinalIgnoreCase)==0)))
+#elif !FEATURE_PAL
                 && !((string.Compare(authenticationType, NtlmClient.AuthType, StringComparison.OrdinalIgnoreCase)==0)
                      || (DigestClient.WDigestAvailable && (string.Compare(authenticationType, DigestClient.AuthType, StringComparison.OrdinalIgnoreCase)==0))
                      || (string.Compare(authenticationType, KerberosClient.AuthType, StringComparison.OrdinalIgnoreCase)==0)

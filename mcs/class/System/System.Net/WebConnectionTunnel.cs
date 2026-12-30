@@ -65,7 +65,14 @@ namespace System.Net
 		}
 
 		HttpWebRequest connectRequest;
+		IAuthenticationModule authModule;
 		NtlmAuthState ntlmAuthState;
+
+		// The identity that the proxy knows on this connection.
+		public HttpWebRequest.ConnectionIdentity Identity {
+			get;
+			private set;
+		}
 
 		public bool Success {
 			get;
@@ -131,7 +138,8 @@ namespace System.Net
 			if (have_auth) {
 				sb.Append ("\r\nProxy-Authorization: ");
 				sb.Append (auth_header);
-				ntlm = auth_header.ToUpper ().Contains ("NTLM");
+				ntlm = auth_header.StartsWith ("NTLM", StringComparison.OrdinalIgnoreCase) ||
+					auth_header.StartsWith ("Negotiate", StringComparison.OrdinalIgnoreCase);
 			} else if (challenge != null && StatusCode == 407) {
 				ICredentials creds = Request.Proxy.Credentials;
 				have_auth = true;
@@ -142,17 +150,18 @@ namespace System.Net
 						ConnectUri.Scheme + "://" + ConnectUri.Host + ":" + ConnectUri.Port + "/");
 					connectRequest.Method = "CONNECT";
 					connectRequest.Credentials = creds;
+					connectRequest.AuthenticationLevel = Request.AuthenticationLevel;
+					connectRequest.ImpersonationLevel = Request.ImpersonationLevel;
+					connectRequest.CallerIdentity = Request.CallerIdentity;
 				}
 
 				if (creds != null) {
-					for (int i = 0; i < challenge.Length; i++) {
-						var auth = AuthenticationManager.Authenticate (challenge[i], connectRequest, creds);
-						if (auth == null)
-							continue;
-						ntlm = (auth.ModuleAuthenticationType == "NTLM");
+					var auth = AuthenticationManager.Authenticate (challenge, connectRequest, creds, ref authModule);
+					if (auth != null) {
+						Identity = new HttpWebRequest.ConnectionIdentity (Request, true, authModule.AuthenticationType);
+						ntlm = auth.IsConnectionHandshake || auth.ModuleAuthenticationType == "NTLM";
 						sb.Append ("\r\nProxy-Authorization: ");
 						sb.Append (auth.Message);
-						break;
 					}
 				}
 			}
@@ -181,6 +190,8 @@ namespace System.Net
 				Success = false;
 			} else {
 				Success = StatusCode == 200 && Headers != null;
+				if (connectRequest != null)
+					(authModule as ISessionAuthenticationModule)?.ClearSession (connectRequest);
 			}
 
 			if (Challenge == null && (StatusCode == 401 || StatusCode == 407)) {

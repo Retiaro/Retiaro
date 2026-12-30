@@ -7,6 +7,9 @@ System.Security.Cryptography.X509Certificates/CertNative.cs
 
 System.Net.NetworkInformation/Win32UnixFactoryPal.cs
 
+System.Net/SspiClient.cs
+System.Net/SspiServerContext.cs
+
 ../../../external/corefx/src/System.IO.Ports/src/System/IO/Ports/SerialErrorReceivedEventHandler.cs
 ../../../external/corefx/src/System.IO.Ports/src/System/IO/Ports/SerialPinChange.cs
 ../../../external/corefx/src/System.IO.Ports/src/System/IO/Ports/SerialPinChangedEventHandler.cs

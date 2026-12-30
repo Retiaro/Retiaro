@@ -32,6 +32,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Net.Security;
+using System.Security.Principal;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -62,6 +63,20 @@ namespace System.Net {
 		int [] client_cert_errors;
 		X509Certificate2 client_cert;
 		SslStream ssl_stream;
+
+		// The handshake in progress on this connection.
+		internal SspiServerContext SecurityContext { get; set; }
+
+		// The user of the connection, with UnsafeConnectionNtlmAuthentication.
+		internal WindowsPrincipal AuthenticatedPrincipal { get; set; }
+
+		internal void CloseSecurityContext ()
+		{
+			SspiServerContext security = SecurityContext;
+			SecurityContext = null;
+			if (security != null)
+				security.Close ();
+		}
 
 		public HttpConnection (Socket sock, EndPointListener epl, bool secure, X509Certificate cert)
 		{
@@ -258,12 +273,15 @@ namespace System.Net {
 				HttpListener listener = context.Listener;
 				if (last_listener != listener) {
 					RemoveConnection ();
+					CloseSecurityContext ();
+					AuthenticatedPrincipal = null;
 					listener.AddConnection (this);
 					last_listener = listener;
 				}
 
 				context_bound = true;
-				listener.RegisterContext (context);
+				if (HttpListenerAuthentication.Authenticate (context))
+					listener.RegisterContext (context);
 				return;
 			}
 			stream.BeginRead (buffer, 0, BufferSize, onread_cb, this);
@@ -417,6 +435,7 @@ namespace System.Net {
 
 		void CloseSocket ()
 		{
+			CloseSecurityContext ();
 			if (sock == null)
 				return;
 
@@ -470,6 +489,7 @@ namespace System.Net {
 					return;
 				}
 
+				CloseSecurityContext ();
 				Socket s = sock;
 				sock = null;
 				try {

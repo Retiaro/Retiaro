@@ -36,6 +36,8 @@ System.IO/WatcherChangeTypes.cs
 
 System.Net/BasicClient.cs
 System.Net/BindIPEndPoint.cs
+System.Net/HttpListenerAuthentication.cs
+System.Net/ISessionAuthenticationModule.cs
 System.Net/MonoChunkParser.cs
 System.Net/DecompressionMethods.cs
 System.Net/DefaultCertificatePolicy.cs
@@ -53,6 +55,7 @@ System.Net/NetConfig.cs
 System.Net/RequestStream.cs
 System.Net/SocketPermissionAttribute.cs
 System.Net/SocketPermission.cs
+System.Net/SspiServerContext.platformnotsupported.cs
 
 System.Net.Mail/AlternateView.cs
 System.Net.Mail/AlternateViewCollection.cs
@@ -127,6 +130,7 @@ System.Security.Authentication.ExtendedProtection/ChannelBinding.cs
 System.Security.Authentication.ExtendedProtection/ChannelBindingKind.cs
 System.Security.Authentication.ExtendedProtection/PolicyEnforcement.cs
 System.Security.Authentication.ExtendedProtection/ProtectionScenario.cs
+System.Security.Authentication.ExtendedProtection/SafeLocalFreeChannelBinding.cs
 
 ../../../external/corefx/src/Common/src/System/Security/Cryptography/DerEncoder.cs
 ../../../external/corefx/src/Common/src/System/Security/Cryptography/DerSequenceReader.cs
@@ -585,6 +589,7 @@ ReferenceSources/Win32Exception.cs
 ../referencesource/System/net/System/Net/_ProxyChain.cs
 ../referencesource/System/net/System/Net/_ScatterGatherBuffers.cs
 ../referencesource/System/net/System/Net/_Semaphore.cs
+../referencesource/System/net/System/Net/_SpnDictionary.cs
 ../referencesource/System/net/System/Net/_ServiceNameStore.cs
 ../referencesource/System/net/System/Net/_TimerThread.cs
 ../referencesource/System/net/System/Net/_WebProxyDataBuilder.cs

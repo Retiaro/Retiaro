@@ -202,12 +202,18 @@ namespace System.Net
 			return new NotImplementedException ();
 		}
 		
-		[MonoTODO]
+		bool mutually_authenticated;
+
 		public override bool IsMutuallyAuthenticated
 		{
 			get {
-				throw GetMustImplement ();
+				return mutually_authenticated;
 			}
+		}
+
+		internal void SetMutuallyAuthenticated (bool value)
+		{
+			mutually_authenticated = value;
 		}
 		
 		public DateTime LastModified {

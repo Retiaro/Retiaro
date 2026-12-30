@@ -53,6 +53,7 @@ using System.Net.Security;
 using System.Runtime.Remoting.Messaging;
 using System.Runtime.Serialization;
 using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -131,6 +132,82 @@ namespace System.Net
 			Response
 		}
 		AuthorizationState auth_state, proxy_auth_state;
+
+		// The security contexts of the handshakes with the server and with the proxy.
+		object server_session, proxy_session;
+		bool authenticating_proxy;
+
+		internal object AuthenticationSession {
+			get { return authenticating_proxy ? proxy_session : server_session; }
+			set {
+				if (authenticating_proxy)
+					proxy_session = value;
+				else
+					server_session = value;
+			}
+		}
+
+		internal Uri AuthenticationUri {
+			get { return authenticating_proxy ? proxy.GetProxy (actualUri) : actualUri; }
+		}
+
+		// The user that the calling thread impersonates. The threads that do the work do not.
+		[NonSerialized]
+		WindowsIdentity caller_identity;
+
+		internal WindowsIdentity CallerIdentity {
+			get { return caller_identity; }
+			set { caller_identity = value; }
+		}
+
+		void CaptureCallerIdentity ()
+		{
+			if (caller_identity == null && Environment.OSVersion.Platform == PlatformID.Win32NT)
+				caller_identity = WindowsIdentity.GetCurrent (true);
+		}
+
+		internal sealed class ConnectionIdentity
+		{
+			readonly bool is_proxy;
+			readonly string type;
+			readonly NetworkCredential credential;
+			readonly SecurityIdentifier caller;
+
+			public readonly bool UnsafeSharing;
+
+			public ConnectionIdentity (HttpWebRequest request, bool isProxy, string type)
+			{
+				is_proxy = isProxy;
+				this.type = type;
+				credential = GetCredential (request);
+				caller = request.caller_identity?.User;
+				UnsafeSharing = request.UnsafeAuthenticatedConnectionSharing;
+			}
+
+			NetworkCredential GetCredential (HttpWebRequest request)
+			{
+				if (is_proxy)
+					return request.proxy?.Credentials?.GetCredential (request.proxy.GetProxy (request.actualUri), type);
+				return request.credentials?.GetCredential (request.actualUri, type);
+			}
+
+			public bool Matches (HttpWebRequest request)
+			{
+				NetworkCredential other = GetCredential (request);
+				if (credential == null || other == null)
+					return false;
+				if (credential == CredentialCache.DefaultNetworkCredentials || other == CredentialCache.DefaultNetworkCredentials)
+					return credential == other && Equals (caller, request.caller_identity?.User);
+				return credential.Domain == other.Domain && credential.UserName == other.UserName && credential.Password == other.Password;
+			}
+		}
+
+		// Null when the headers of this request do not authenticate the connection.
+		internal ConnectionIdentity GetConnectionIdentity (bool isProxy)
+		{
+			string type = (isProxy ? proxy_auth_state : auth_state).ConnectionAuthenticationType;
+			return type == null ? null : new ConnectionIdentity (this, isProxy, type);
+		}
 
 		[NonSerialized]
 		internal Func<Stream, Task> ResendContentFactory;
@@ -487,6 +564,11 @@ namespace System.Net
 					value.ToUniversalTime ().ToString ("r", null));
 				// TODO: check last param when using different locale
 			}
+		}
+
+		// A handshake must end on the connection where it started, even without KeepAlive.
+		internal bool NeedsSameConnection {
+			get { return keepAlive || auth_state.IsHandshaking || proxy_auth_state.IsHandshaking; }
 		}
 
 		public bool KeepAlive {
@@ -887,6 +969,7 @@ namespace System.Net
 
 		public override IAsyncResult BeginGetRequestStream (AsyncCallback callback, object state)
 		{
+			CaptureCallerIdentity ();
 			return TaskToApm.Begin (RunWithTimeout (MyGetRequestStreamAsync), callback, state);
 		}
 
@@ -919,6 +1002,7 @@ namespace System.Net
 
 		public override Task<Stream> GetRequestStreamAsync ()
 		{
+			CaptureCallerIdentity ();
 			return RunWithTimeout (MyGetRequestStreamAsync);
 		}
 
@@ -1106,12 +1190,8 @@ namespace System.Net
 			}
 
 			lock (locker) {
-				bool isProxy = ProxyQuery && proxy != null && !proxy.IsBypassed (actualUri);
-
 				if (!redirect) {
-					if ((isProxy ? proxy_auth_state : auth_state).IsNtlmAuthenticated && (int)response.StatusCode < 400) {
-						stream.Connection.NtlmAuthenticated = true;
-					}
+					CheckMutualAuthentication (response);
 
 					// clear internal buffer so that it does not
 					// hold possible big buffer (bug #397627)
@@ -1186,6 +1266,7 @@ namespace System.Net
 				throw new InvalidOperationException (SR.net_needchunked);
 			}
 
+			CaptureCallerIdentity ();
 			return TaskToApm.Begin (RunWithTimeout (MyGetResponseAsync), callback, state);
 		}
 
@@ -1380,11 +1461,15 @@ namespace System.Net
 			Version proto_version = servicePoint.ProtocolVersion;
 			bool spoint10 = (proto_version == null || proto_version == HttpVersion.Version10);
 
-			if (keepAlive && (version == HttpVersion.Version10 || spoint10)) {
+			bool keep_alive = NeedsSameConnection;
+			if (keep_alive && !keepAlive)
+				webHeaders.RemoveInternal (connectionHeader);
+
+			if (keep_alive && (version == HttpVersion.Version10 || spoint10)) {
 				if (webHeaders[connectionHeader] == null
 				    || webHeaders[connectionHeader].IndexOf ("keep-alive", StringComparison.OrdinalIgnoreCase) == -1)
 					webHeaders.ChangeInternal (connectionHeader, "keep-alive");
-			} else if (!keepAlive && version == HttpVersion.Version11) {
+			} else if (!keep_alive && version == HttpVersion.Version11) {
 				webHeaders.ChangeInternal (connectionHeader, "close");
 			}
 
@@ -1463,6 +1548,19 @@ namespace System.Net
 			return Encoding.UTF8.GetBytes (reqstr);
 		}
 
+		void CheckMutualAuthentication (HttpWebResponse response)
+		{
+			Authorization auth = auth_state.Authorization;
+			if (auth == null)
+				return;
+
+			response.SetMutuallyAuthenticated (auth.MutuallyAuthenticated);
+			if (AuthenticationLevel == System.Net.Security.AuthenticationLevel.MutualAuthRequired && !auth.MutuallyAuthenticated)
+				throw new WebException (SR.net_webstatus_RequestCanceled,
+					new ProtocolViolationException (SR.net_mutualauthfailed),
+					WebExceptionStatus.RequestCanceled, response);
+		}
+
 		(WebOperation, bool) HandleNtlmAuth (WebResponseStream stream, HttpWebResponse response,
 						     BufferOffsetSize writeBuffer, CancellationToken cancellationToken)
 		{
@@ -1474,11 +1572,6 @@ namespace System.Net
 
 			var operation = new WebOperation (this, writeBuffer, isChallenge, cancellationToken);
 			stream.Operation.SetPriorityRequest (operation);
-			var creds = (!isProxy || proxy == null) ? credentials : proxy.Credentials;
-			if (creds != null) {
-				stream.Connection.NtlmCredential = creds.GetCredential (requestUri, "NTLM");
-				stream.Connection.UnsafeAuthenticatedConnectionSharing = unsafe_auth_blah;
-			}
 			return (operation, isChallenge);
 		}
 
@@ -1488,6 +1581,12 @@ namespace System.Net
 			readonly bool isProxy;
 			bool isCompleted;
 			NtlmAuthState ntlm_auth_state;
+			IAuthenticationModule module;
+			Authorization authorization;
+
+			public Authorization Authorization {
+				get { return authorization; }
+			}
 
 			public bool IsCompleted {
 				get { return isCompleted; }
@@ -1497,8 +1596,16 @@ namespace System.Net
 				get { return ntlm_auth_state; }
 			}
 
-			public bool IsNtlmAuthenticated {
-				get { return isCompleted && ntlm_auth_state != NtlmAuthState.None; }
+			public string ConnectionAuthenticationType {
+				get {
+					if (authorization == null || !(module is ISessionAuthenticationModule || ntlm_auth_state != NtlmAuthState.None))
+						return null;
+					return module.AuthenticationType;
+				}
+			}
+
+			public bool IsHandshaking {
+				get { return ntlm_auth_state != NtlmAuthState.None && !isCompleted; }
 			}
 
 			public AuthorizationState (HttpWebRequest request, bool isProxy)
@@ -1507,6 +1614,8 @@ namespace System.Net
 				this.isProxy = isProxy;
 				isCompleted = false;
 				ntlm_auth_state = NtlmAuthState.None;
+				module = null;
+				authorization = null;
 			}
 
 			public bool CheckAuthorization (WebResponse response, HttpStatusCode code)
@@ -1527,24 +1636,41 @@ namespace System.Net
 					return false;
 
 				ICredentials creds = (!isProxy) ? request.credentials : request.proxy.Credentials;
-				Authorization auth = null;
-				foreach (string authHeader in authHeaders) {
-					auth = AuthenticationManager.Authenticate (authHeader, request, creds);
-					if (auth != null)
-						break;
-				}
-				if (auth == null)
+				request.authenticating_proxy = isProxy;
+				Authorization auth = AuthenticationManager.Authenticate (authHeaders, request, creds, ref module);
+				authorization = auth;
+				if (auth == null || auth.Message == null)
 					return false;
 				request.webHeaders[isProxy ? "Proxy-Authorization" : "Authorization"] = auth.Message;
 				isCompleted = auth.Complete;
-				bool is_ntlm = (auth.ModuleAuthenticationType == "NTLM");
+				bool is_ntlm = auth.IsConnectionHandshake || auth.ModuleAuthenticationType == "NTLM";
 				if (is_ntlm)
 					ntlm_auth_state = (NtlmAuthState)((int)ntlm_auth_state + 1);
 				return true;
 			}
 
+			// The request got its final answer: ends the handshake.
+			public void Update (WebResponse response)
+			{
+				var session = module as ISessionAuthenticationModule;
+				if (session == null || authorization == null)
+					return;
+
+				request.authenticating_proxy = isProxy;
+				session.Update (response.Headers.GetValues (isProxy ? "Proxy-Authenticate" : "WWW-Authenticate"), request, authorization);
+				authorization.SetComplete (true);
+				isCompleted = true;
+			}
+
 			public void Reset ()
 			{
+				var session = module as ISessionAuthenticationModule;
+				if (session != null) {
+					request.authenticating_proxy = isProxy;
+					session.ClearSession (request);
+				}
+				module = null;
+				authorization = null;
 				isCompleted = false;
 				ntlm_auth_state = NtlmAuthState.None;
 				request.webHeaders.RemoveInternal (isProxy ? "Proxy-Authorization" : "Authorization");
@@ -1627,6 +1753,12 @@ namespace System.Net
 
 					return (false, mustReadAll, null, throwMe);
 				}
+			}
+
+			// The proxy is done as soon as the server answers.
+			if (code != HttpStatusCode.ProxyAuthenticationRequired) {
+				proxy_auth_state.Update (response);
+				auth_state.Update (response);
 			}
 
 			if ((int)code >= 400) {

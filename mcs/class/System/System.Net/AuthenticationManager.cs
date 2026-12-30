@@ -65,7 +65,8 @@ namespace System.Net
 							Type type = Type.GetType (element.Type, true);
 							module = (IAuthenticationModule) Activator.CreateInstance (type);
 						} catch {}
-						modules.Add (module);
+						if (module != null)
+							modules.Add (module);
 					}
 				}
 #else
@@ -88,17 +89,26 @@ namespace System.Net
 			}
 		}
 		
-		static Exception GetMustImplement ()
-		{
-			return new NotImplementedException ();
-		}
-		
-		[MonoTODO]
+		static readonly SpnDictionary target_names = new SpnDictionary ();
+
 		public static StringDictionary CustomTargetNameDictionary
 		{
 			get {
-				throw GetMustImplement ();
+				return target_names;
 			}
+		}
+
+		// The name of the service to ask for in Kerberos and NTLM.
+		internal static string GetTargetName (Uri uri)
+		{
+			string key = uri.GetParts (UriComponents.Scheme | UriComponents.Host | UriComponents.Port | UriComponents.Path, UriFormat.SafeUnescaped);
+			SpnToken token = target_names.InternalGet (key);
+			if (token != null && token.Spn != null)
+				return token.Spn;
+			string spn = "HTTP/" + uri.Host;
+			// WCF asks for this name after a mutual authentication.
+			target_names.InternalSet (uri.GetParts (UriComponents.SchemeAndServer, UriFormat.SafeUnescaped) + "/", new SpnToken (spn));
+			return spn;
 		}
 
 		public static IEnumerator RegisteredModules {
@@ -108,10 +118,9 @@ namespace System.Net
 			}
 		}
 
-		[MonoTODO]
 		internal static bool OSSupportsExtendedProtection {
 			get {
-				return false;
+				return !Environment.IsUnix;
 			}
 		}
 
@@ -133,19 +142,32 @@ namespace System.Net
 			if (challenge == null)
 				throw new ArgumentNullException ("challenge");
 
-			return DoAuthenticate (challenge, request, credentials);
+			IAuthenticationModule module = null;
+			return Authenticate (new string [] { challenge }, request, credentials, ref module);
 		}
 
-		static Authorization DoAuthenticate (string challenge, WebRequest request, ICredentials credentials)
+		// The order of the modules decides, not the order in which the server lists
+		// its challenges. Once a module has started a handshake, only this module
+		// can go on with it.
+		internal static Authorization Authenticate (string[] challenges, WebRequest request, ICredentials credentials, ref IAuthenticationModule module)
 		{
-			EnsureModules ();
-			lock (modules) {
-				foreach (IAuthenticationModule mod in modules) {
+			IAuthenticationModule[] candidates;
+			if (module != null) {
+				candidates = new IAuthenticationModule [] { module };
+			} else {
+				EnsureModules ();
+				lock (modules)
+					candidates = (IAuthenticationModule[]) modules.ToArray (typeof (IAuthenticationModule));
+			}
+
+			foreach (IAuthenticationModule mod in candidates) {
+				foreach (string challenge in challenges) {
 					Authorization auth = mod.Authenticate (challenge, request, credentials);
 					if (auth == null)
 						continue;
 
 					auth.ModuleAuthenticationType = mod.AuthenticationType;
+					module = mod;
 					return auth;
 				}
 			}

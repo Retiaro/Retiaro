@@ -52,9 +52,10 @@ namespace System.Net
 
 	class WebConnection : IDisposable
 	{
-		NetworkCredential ntlm_credentials;
-		bool ntlm_authenticated;
-		bool unsafe_sharing;
+		// The server or the proxy may keep the identity of a request for the whole connection.
+		HttpWebRequest identity_owner;
+		HttpWebRequest.ConnectionIdentity server_identity;
+		HttpWebRequest.ConnectionIdentity proxy_identity;
 		Stream networkStream;
 		Socket socket;
 		MonoTlsStream monoTlsStream;
@@ -296,6 +297,7 @@ namespace System.Net
 
 			networkStream.ReadTimeout = operation.Request.ReadWriteTimeout;
 
+			KeepIdentityOf (operation.Request);
 			return new WebRequestStream (this, operation, networkStream, tunnel);
 		}
 
@@ -356,61 +358,38 @@ namespace System.Net
 			lock (this) {
 				if (Closed || currentOperation != null)
 					return false;
-				if (!NtlmAuthenticated)
-					return true;
-
-				NetworkCredential cnc_cred = NtlmCredential;
-				var request = operation.Request;
-
-				bool isProxy = (request.Proxy != null && !request.Proxy.IsBypassed (request.RequestUri));
-				ICredentials req_icreds = (!isProxy) ? request.Credentials : request.Proxy.Credentials;
-				NetworkCredential req_cred = (req_icreds != null) ? req_icreds.GetCredential (request.RequestUri, "NTLM") : null;
-
-				if (cnc_cred == null || req_cred == null ||
-					cnc_cred.Domain != req_cred.Domain || cnc_cred.UserName != req_cred.UserName ||
-					cnc_cred.Password != req_cred.Password) {
-					return false;
-				}
-
-				bool req_sharing = request.UnsafeAuthenticatedConnectionSharing;
-				bool cnc_sharing = UnsafeAuthenticatedConnectionSharing;
-				return !(req_sharing == false || req_sharing != cnc_sharing);
+				return AcceptsIdentityOf (operation.Request);
 			}
 		}
 
-		bool PrepareSharingNtlm (WebOperation operation)
+		bool AcceptsIdentityOf (HttpWebRequest request)
 		{
-			if (operation == null || !NtlmAuthenticated)
+			if (request == identity_owner)
 				return true;
+			if (server_identity != null && !(server_identity.UnsafeSharing && request.UnsafeAuthenticatedConnectionSharing && server_identity.Matches (request)))
+				return false;
+			return proxy_identity == null || proxy_identity.Matches (request);
+		}
 
-			bool needs_reset = false;
-			NetworkCredential cnc_cred = NtlmCredential;
-			var request = operation.Request;
-
-			bool isProxy = (request.Proxy != null && !request.Proxy.IsBypassed (request.RequestUri));
-			ICredentials req_icreds = (!isProxy) ? request.Credentials : request.Proxy.Credentials;
-			NetworkCredential req_cred = (req_icreds != null) ? req_icreds.GetCredential (request.RequestUri, "NTLM") : null;
-
-			if (cnc_cred == null || req_cred == null ||
-				cnc_cred.Domain != req_cred.Domain || cnc_cred.UserName != req_cred.UserName ||
-				cnc_cred.Password != req_cred.Password) {
-				needs_reset = true;
+		void KeepIdentityOf (HttpWebRequest request)
+		{
+			lock (this) {
+				var server = request.GetConnectionIdentity (false);
+				var proxy = tunnel?.Identity ?? request.GetConnectionIdentity (true);
+				if (server == null && proxy == null)
+					return;
+				identity_owner = request;
+				server_identity = server ?? server_identity;
+				proxy_identity = proxy ?? proxy_identity;
 			}
-
-			if (!needs_reset) {
-				bool req_sharing = request.UnsafeAuthenticatedConnectionSharing;
-				bool cnc_sharing = UnsafeAuthenticatedConnectionSharing;
-				needs_reset = (req_sharing == false || req_sharing != cnc_sharing);
-			}
-
-			return needs_reset;
 		}
 
 		void Reset ()
 		{
 			lock (this) {
 				tunnel = null;
-				ResetNtlm ();
+				identity_owner = null;
+				server_identity = proxy_identity = null;
 			}
 		}
 
@@ -475,7 +454,7 @@ namespace System.Net
 
 				idleSince = DateTime.UtcNow + TimeSpan.FromDays (3650);
 
-				if (reused && !PrepareSharingNtlm (operation)) {
+				if (reused && !AcceptsIdentityOf (operation.Request)) {
 					Debug ($"WC START - CAN'T REUSE: Cnc={ID} Op={operation.ID}");
 					Close (true);
 				}
@@ -495,7 +474,8 @@ namespace System.Net
 					return false;
 
 				Debug ($"WC CONTINUE: Cnc={ID} connected={socket?.Connected} next={next?.ID} current={currentOperation?.ID}");
-				if (socket == null || !socket.Connected || !PrepareSharingNtlm (next)) {
+				if (socket == null || !socket.Connected ||
+				    !(next != null ? AcceptsIdentityOf (next.Request) : server_identity == null || server_identity.UnsafeSharing)) {
 					Close (true);
 					return false;
 				}
@@ -526,28 +506,6 @@ namespace System.Net
 			Dispose (true);
 		}
 
-		void ResetNtlm ()
-		{
-			ntlm_authenticated = false;
-			ntlm_credentials = null;
-			unsafe_sharing = false;
-		}
-
-		internal bool NtlmAuthenticated {
-			get { return ntlm_authenticated; }
-			set { ntlm_authenticated = value; }
-		}
-
-		internal NetworkCredential NtlmCredential {
-			get { return ntlm_credentials; }
-			set { ntlm_credentials = value; }
-		}
-
-		internal bool UnsafeAuthenticatedConnectionSharing {
-			get { return unsafe_sharing; }
-			set { unsafe_sharing = value; }
-		}
-		// -
 	}
 }
 

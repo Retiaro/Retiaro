@@ -107,6 +107,7 @@ namespace System.Net {
 #if MONO
         // Temporary bridge to old implementation
         internal string ModuleAuthenticationType;
+        internal bool IsConnectionHandshake;
 #endif
 
     } // class Authorization

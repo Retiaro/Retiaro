@@ -227,6 +227,7 @@ System.Net/HttpListenerBasicIdentityTest.cs
 System.Net/HttpListenerPrefixCollectionTest.cs
 System.Net/HttpListener2Test.cs
 System.Net/HttpListenerRequestTest.cs
+System.Net/WindowsAuthenticationTest.cs
 System.Net/IPAddressTest.cs
 System.Net/IPEndPointTest.cs
 System.Net/NetworkCredentialTest.cs

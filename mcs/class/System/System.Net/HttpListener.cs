@@ -58,7 +58,7 @@ namespace System.Net {
 
 		ServiceNameStore defaultServiceNames;
 		ExtendedProtectionPolicy extendedProtectionPolicy;
-		ExtendedProtectionSelector extendedProtectionSelectorDelegate;
+		ExtendedProtectionSelector extendedProtectionSelector;
 
 		public delegate ExtendedProtectionPolicy ExtendedProtectionSelector (HttpListenerRequest request);
 
@@ -76,7 +76,6 @@ namespace System.Net {
 		}
 
 
-		// TODO: Digest, NTLM and Negotiate require ControlPrincipal
 		public AuthenticationSchemes AuthenticationSchemes {
 			get { return auth_schemes; }
 			set {
@@ -95,17 +94,23 @@ namespace System.Net {
 
 		public ExtendedProtectionSelector ExtendedProtectionSelectorDelegate
 		{
-			get { return extendedProtectionSelectorDelegate; }
+			get { return extendedProtectionSelector; }
 			set {
 				CheckDisposed();
 				if (value == null)
 					throw new ArgumentNullException ();
 
-				if (!AuthenticationManager.OSSupportsExtendedProtection)
-					throw new PlatformNotSupportedException (SR.GetString (SR.security_ExtendedProtection_NoOSSupport));
-
-				extendedProtectionSelectorDelegate = value;
+				extendedProtectionSelector = value;
 			}
+		}
+
+		// The listener does not check the extended protection: a request that needs it must be refused.
+		internal bool NeedsExtendedProtection (HttpListenerRequest request)
+		{
+			ExtendedProtectionPolicy policy = extendedProtectionPolicy;
+			if (extendedProtectionSelector != null)
+				policy = extendedProtectionSelector (request);
+			return policy != null && policy.PolicyEnforcement != PolicyEnforcement.Never;
 		}
 
 		public bool IgnoreWriteExceptions {
@@ -150,7 +155,8 @@ namespace System.Net {
 				if (value == null)
 					throw new ArgumentNullException ("value");
 
-				if (!AuthenticationManager.OSSupportsExtendedProtection && value.PolicyEnforcement == PolicyEnforcement.Always)
+				// The listener does not check it: refuse instead of ignoring it.
+				if (value.PolicyEnforcement != PolicyEnforcement.Never)
 					throw new PlatformNotSupportedException (SR.GetString(SR.security_ExtendedProtection_NoOSSupport));
 
 				if (value.CustomChannelBinding != null)
@@ -167,7 +173,6 @@ namespace System.Net {
 			}
 		}
 
-		// TODO: use this
 		public string Realm {
 			get { return realm; }
 			set {
@@ -176,7 +181,6 @@ namespace System.Net {
 			}
 		}
 
-		[MonoTODO ("Support for NTLM needs some loving.")]
 		public bool UnsafeConnectionNtlmAuthentication {
 			get { return unsafe_ntlm_auth; }
 			set {
@@ -302,9 +306,7 @@ namespace System.Net {
 					wait_queue.RemoveAt (idx);
 			}
 
-			HttpListenerContext context = ares.GetContext ();
-			context.ParseAuthentication (SelectAuthenticationScheme (context));
-			return context; // This will throw on error.
+			return ares.GetContext (); // This will throw on error.
 		}
 
 		internal AuthenticationSchemes SelectAuthenticationScheme (HttpListenerContext context)

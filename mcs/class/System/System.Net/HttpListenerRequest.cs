@@ -455,9 +455,8 @@ namespace System.Net {
 			}
 		}
 
-		[MonoTODO ("Always returns false")]
 		public bool IsAuthenticated {
-			get { return false; }
+			get { return context.User != null && context.User.Identity.IsAuthenticated; }
 		}
 
 		public bool IsLocal {
@@ -565,9 +564,7 @@ namespace System.Net {
 
 		[MonoTODO]
 		public string ServiceName {
-			get {
-				return null;
-			}
+			get; internal set;
 		}
 		
 		public TransportContext TransportContext {
