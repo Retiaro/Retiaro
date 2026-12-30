@@ -88,10 +88,22 @@ namespace Mono.Interop
 		}
 
 		internal ComInteropProxy (IntPtr pUnk, Type t)
+			: this (pUnk, t, true)
+		{
+		}
+
+		// Creates a wrapper that is not shared: releasing it does not affect the other wrappers of the same COM object.
+		internal static ComInteropProxy CreateUniqueProxy (IntPtr pUnk)
+		{
+			return new ComInteropProxy (pUnk, typeof (__ComObject), false);
+		}
+
+		ComInteropProxy (IntPtr pUnk, Type t, bool cache)
 			: base (t)
 		{
 			com_object = new __ComObject (pUnk, this);
-			CacheProxy ();
+			if (cache)
+				CacheProxy ();
 		}
 
 		internal static ComInteropProxy GetProxy (IntPtr pItf, Type t)

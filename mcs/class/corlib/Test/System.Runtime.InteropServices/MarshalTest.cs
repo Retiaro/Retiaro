@@ -1358,6 +1358,33 @@ namespace MonoTests.System.Runtime.InteropServices
 			Marshal.Release (found);
 			Marshal.Release (errorInfo);
 		}
+
+		[Test]
+		public void WrapIUnknownWithComObject ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("COM needs Windows.");
+
+			Assert.Throws<ArgumentNullException> (() => global::System.Runtime.Remoting.Services.EnterpriseServicesHelper.WrapIUnknownWithComObject (IntPtr.Zero), "#1");
+
+			object obj = null;
+			Assert.AreEqual (0, CreateBindCtxInOut (0, ref obj), "#2");
+			IntPtr unknown = Marshal.GetIUnknownForObject (obj);
+			try {
+				object first = global::System.Runtime.Remoting.Services.EnterpriseServicesHelper.WrapIUnknownWithComObject (unknown);
+				object second = global::System.Runtime.Remoting.Services.EnterpriseServicesHelper.WrapIUnknownWithComObject (unknown);
+				Assert.IsTrue (Marshal.IsComObject (first), "#3");
+				Assert.AreNotSame (first, second, "#4");
+				Assert.AreNotSame (obj, first, "#5");
+				Assert.AreEqual (0, Marshal.ReleaseComObject (first), "#6");
+				// the others still work, and the object keeps its usual wrapper
+				Assert.IsTrue (second is global::System.Runtime.InteropServices.ComTypes.IBindCtx, "#7");
+				Assert.AreSame (obj, Marshal.GetObjectForIUnknown (unknown), "#8");
+				Assert.AreEqual (0, Marshal.ReleaseComObject (second), "#9");
+			} finally {
+				Marshal.Release (unknown);
+			}
+		}
 #endif
 	}
 #if !MOBILE

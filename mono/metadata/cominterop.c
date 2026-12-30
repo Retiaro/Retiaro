@@ -2319,10 +2319,14 @@ mono_System_ComObject_ReleaseInterfaces (MonoComObjectHandle obj)
 		return;
 
 	mono_cominterop_lock ();
-	MonoGCHandle gchandle = (MonoGCHandle)g_hash_table_lookup (rcw_hash, MONO_HANDLE_GETVAL (obj, iunknown));
+	MonoGCHandle gchandle = rcw_hash ? (MonoGCHandle)g_hash_table_lookup (rcw_hash, MONO_HANDLE_GETVAL (obj, iunknown)) : NULL;
 	if (gchandle) {
-		mono_gchandle_free_internal (gchandle);
-		g_hash_table_remove (rcw_hash, MONO_HANDLE_GETVAL (obj, iunknown));
+		/* the table may hold another wrapper of the same COM object */
+		MonoComInteropProxy *cached = (MonoComInteropProxy*)mono_gchandle_get_target_internal (gchandle);
+		if (!cached || cached->com_object == MONO_HANDLE_RAW (obj)) {
+			mono_gchandle_free_internal (gchandle);
+			g_hash_table_remove (rcw_hash, MONO_HANDLE_GETVAL (obj, iunknown));
+		}
 	}
 
 	/* it is created with the first interface */

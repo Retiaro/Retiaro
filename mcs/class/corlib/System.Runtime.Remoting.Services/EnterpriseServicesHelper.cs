@@ -29,6 +29,9 @@
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 
+#if !MOBILE && !FULL_AOT_RUNTIME && !DISABLE_REMOTING
+using Mono.Interop;
+#endif
 using System.Runtime.Remoting;
 using System.Runtime.Remoting.Messaging;
 using System.Runtime.Remoting.Activation;
@@ -56,10 +59,15 @@ namespace System.Runtime.Remoting.Services
 			throw new NotSupportedException ();
 		}
 		
-		[MonoTODO]
 		public static object WrapIUnknownWithComObject (IntPtr punk)
 		{
+#if !MOBILE && !FULL_AOT_RUNTIME && !DISABLE_REMOTING
+			if (punk == IntPtr.Zero)
+				throw new ArgumentNullException ("pUnk");
+			return ComInteropProxy.CreateUniqueProxy (punk).GetTransparentProxy ();
+#else
 			throw new NotSupportedException ();
+#endif
 		}
 	}
 }
