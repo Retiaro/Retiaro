@@ -2538,7 +2538,7 @@ cominterop_setup_marshal_context (EmitMarshalContext *m, MonoMethod *method)
 	m->csig = csig;
 }
 
-static MonoMarshalVariant vt_from_class (MonoClass *klass)
+static MonoMarshalVariant vt_from_class (MonoClass *klass, gboolean in_variant)
 {
 	if (m_class_is_enumtype (klass))
 		klass = m_class_get_element_class (klass);
@@ -2585,7 +2585,8 @@ static MonoMarshalVariant vt_from_class (MonoClass *klass)
 		else if (!strcmp (name, "DispatchWrapper"))
 			return MONO_VARIANT_DISPATCH;
 	}
-	else if (!mono_class_is_transparent_proxy (klass) && cominterop_can_support_dispatch (klass))
+	else if (in_variant && !mono_class_is_transparent_proxy (klass) && cominterop_can_support_dispatch (klass) &&
+	         !(mono_class_is_interface (klass) && cominterop_get_com_slot_begin (klass) == 3))
 		return MONO_VARIANT_DISPATCH;
 
 	return MONO_VARIANT_UNKNOWN;
@@ -2616,7 +2617,7 @@ cominterop_get_ccw_default_mspec (const MonoType *param_type)
 		break;
 	case MONO_TYPE_SZARRAY:
 		native = MONO_NATIVE_SAFEARRAY;
-		elem_type = vt_from_class (param_type->data.array->eklass);
+		elem_type = vt_from_class (param_type->data.array->eklass, FALSE);
 		break;
 	default:
 		return NULL;
@@ -4238,7 +4239,7 @@ mono_cominterop_emit_marshal_safearray (EmitMarshalContext *m, int argnum, MonoT
 	{
 		MonoClass *klass = mono_class_from_mono_type_internal (t);
 		MonoClass *eklass = m_class_get_element_class (klass);
-		elem_type = vt_from_class (eklass);
+		elem_type = vt_from_class (eklass, FALSE);
 	}
 
 #ifndef DISABLE_JIT
@@ -4958,7 +4959,7 @@ ves_icall_System_Variant_SafeArrayFromArrayInternal (MonoArrayHandle rarray, gin
 	MonoClass* eclass = m_class_get_element_class (mono_handle_class (rarray));
 	guint32 vt;
 
-	*ref_vt = vt = vt_from_class (eclass);
+	*ref_vt = vt = vt_from_class (eclass, TRUE);
 
 	return mono_marshal_safearray_from_array_impl (rarray, vt, error);
 }
@@ -5042,7 +5043,8 @@ mono_marshal_safearray_to_array_impl (gpointer safearray, MonoClass *aclass, gin
 
 #ifdef HOST_WIN32
 	VARTYPE actual_vt;
-	if (FAILED( SafeArrayGetVartype (safearray, &actual_vt)) || vt != actual_vt)
+	if (FAILED( SafeArrayGetVartype (safearray, &actual_vt)) ||
+	    (vt != actual_vt && !(vt == VT_UNKNOWN && actual_vt == VT_DISPATCH)))
 	{
 		mono_error_set_generic_error (error, "System.Runtime.InteropServices", "SafeArrayTypeMismatchException", "Specified array was not of the expected type.");
 		return NULL_HANDLE_ARRAY;

@@ -1084,6 +1084,122 @@ namespace MonoTests.System.Runtime.InteropServices
 			Assert.AreEqual (0, SafeArrayDestroy (array), "destroy objects");
 		}
 
+		[ComVisible (true), InterfaceType (ComInterfaceType.InterfaceIsIUnknown)]
+		public interface IUnknownItem
+		{
+		}
+
+		[ComVisible (true), InterfaceType (ComInterfaceType.InterfaceIsDual)]
+		public interface IDualItem
+		{
+		}
+
+		[ComVisible (true)]
+		public class ArrayItem : IUnknownItem, IDualItem
+		{
+		}
+
+		class PrivateArrayItem : IUnknownItem, IDualItem
+		{
+		}
+
+		[ComVisible (true), InterfaceType (ComInterfaceType.InterfaceIsIUnknown)]
+		public interface IArrayProvider
+		{
+			IUnknownItem [] GetUnknownItems ();
+			IDualItem [] GetDualItems ();
+			ArrayItem [] GetItems ();
+		}
+
+		[ComVisible (true)]
+		public class ArrayProvider : IArrayProvider
+		{
+			public IUnknownItem [] GetUnknownItems ()
+			{
+				return new IUnknownItem [] { new PrivateArrayItem (), null };
+			}
+
+			public IDualItem [] GetDualItems ()
+			{
+				return new IDualItem [] { new PrivateArrayItem (), null };
+			}
+
+			public ArrayItem [] GetItems ()
+			{
+				return new ArrayItem [] { new ArrayItem (), null };
+			}
+		}
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate int GetArrayDelegate (IntPtr provider, out IntPtr array);
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		[return: MarshalAs (UnmanagedType.SafeArray)]
+		delegate IDualItem [] ReturnDualSafeArrayDelegate (IntPtr a, IntPtr b, IntPtr c, IntPtr d);
+
+		[DllImport ("oleaut32")]
+		static extern int VariantClear (IntPtr variant);
+
+		[DllImport ("oleaut32")]
+		static extern int SafeArrayGetVartype (IntPtr array, out ushort vt);
+
+		static void CheckInterfaceArray (IntPtr array, string message)
+		{
+			ushort vt;
+			Assert.AreEqual (0, SafeArrayGetVartype (array, out vt), message + " type result");
+			Assert.AreEqual (VarEnum.VT_UNKNOWN, (VarEnum) vt, message + " type");
+			for (int i = 0; i < 2; i++) {
+				IntPtr element;
+				int index = i;
+				Assert.AreEqual (0, SafeArrayGetElement (array, ref index, out element), message + " element result");
+				Assert.AreEqual (i == 1, element == IntPtr.Zero, message + " element " + i);
+				if (element != IntPtr.Zero)
+					Marshal.Release (element);
+			}
+			Assert.AreEqual (0, SafeArrayDestroy (array), message + " destroy");
+		}
+
+		[Test]
+		public void TestSafeArrayOfInterfaces ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("SAFEARRAY needs oleaut32");
+
+			IntPtr provider = Marshal.GetComInterfaceForObject (new ArrayProvider (), typeof (IArrayProvider));
+			string [] names = { "IUnknown", "dual", "class" };
+			for (int i = 0; i < names.Length; i++) {
+				IntPtr method = Marshal.ReadIntPtr (Marshal.ReadIntPtr (provider), (3 + i) * IntPtr.Size);
+				var get_array = (GetArrayDelegate) Marshal.GetDelegateForFunctionPointer (method, typeof (GetArrayDelegate));
+				IntPtr array;
+				Assert.AreEqual (0, get_array (provider, out array), names [i] + " result");
+				CheckInterfaceArray (array, names [i]);
+			}
+			Marshal.Release (provider);
+
+			ReturnDualSafeArrayDelegate callback = (a, b, c, d) => new IDualItem [] { new PrivateArrayItem (), null };
+			CheckInterfaceArray (CallReturningPointer (callback, 0), "callback");
+		}
+
+		[DllImport ("oleaut32", EntryPoint = "SafeArrayCreateVector")]
+		[return: MarshalAs (UnmanagedType.SafeArray)]
+		static extern IDualItem [] CreateDualVector (ushort vt, int lowerBound, uint count);
+
+		[DllImport ("oleaut32", EntryPoint = "SafeArrayCreateVector")]
+		[return: MarshalAs (UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_UNKNOWN)]
+		static extern object [] CreateUnknownVector (ushort vt, int lowerBound, uint count);
+
+		[Test]
+		public void TestInterfaceSafeArrayResult ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("SAFEARRAY needs oleaut32");
+
+			Assert.AreEqual (2, CreateDualVector ((ushort) VarEnum.VT_UNKNOWN, 0, 2).Length, "default, VT_UNKNOWN");
+			Assert.AreEqual (2, CreateDualVector ((ushort) VarEnum.VT_DISPATCH, 0, 2).Length, "default, VT_DISPATCH");
+			Assert.AreEqual (2, CreateUnknownVector ((ushort) VarEnum.VT_DISPATCH, 0, 2).Length, "VT_UNKNOWN, VT_DISPATCH");
+			Assert.Throws<SafeArrayTypeMismatchException> (() => CreateDualVector ((ushort) VarEnum.VT_I4, 0, 2), "VT_I4");
+		}
+
 		[Test]
 		public void TestEmptySafeArrayOutArguments ()
 		{
@@ -1104,6 +1220,27 @@ namespace MonoTests.System.Runtime.InteropServices
 				Assert.AreEqual (size [1], objects.GetLength (1), message + " columns");
 				Assert.AreEqual (0, numbers.Length, message + " numbers");
 			}
+		}
+
+		[Test]
+		public void TestInterfaceArrayVariant ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("SAFEARRAY needs oleaut32");
+
+			CheckArrayVariantType (new IUnknownItem [] { new PrivateArrayItem () }, VarEnum.VT_UNKNOWN);
+			CheckArrayVariantType (new IDualItem [] { new ArrayItem () }, VarEnum.VT_DISPATCH);
+			CheckArrayVariantType (new ArrayItem [] { new ArrayItem () }, VarEnum.VT_DISPATCH);
+			CheckArrayVariantType (new PrivateArrayItem [] { new PrivateArrayItem () }, VarEnum.VT_UNKNOWN);
+		}
+
+		static void CheckArrayVariantType (Array array, VarEnum expected)
+		{
+			IntPtr variant = Marshal.AllocCoTaskMem (32);
+			Marshal.GetNativeVariantForObject (array, variant);
+			Assert.AreEqual (VarEnum.VT_ARRAY | expected, (VarEnum) Marshal.ReadInt16 (variant), array.GetType ().Name);
+			Assert.AreEqual (0, VariantClear (variant), "clear");
+			Marshal.FreeCoTaskMem (variant);
 		}
 
 		[Test]
