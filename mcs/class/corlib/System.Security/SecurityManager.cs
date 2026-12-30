@@ -485,7 +485,8 @@ namespace System.Security {
 
 		public static bool CurrentThreadRequiresSecurityContextCapture ()
 		{
-			throw new NotImplementedException ();
+			// Every assembly has full trust.
+			return false;
 		}
 	}
 }
