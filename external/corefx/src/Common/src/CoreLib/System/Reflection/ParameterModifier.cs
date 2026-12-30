@@ -28,7 +28,7 @@ namespace System.Reflection
             }
         }
 
-#if CORECLR
+#if CORECLR || MONO
         internal bool[] IsByRefArray => _byRef;
 #endif
     }

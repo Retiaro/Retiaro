@@ -49,6 +49,10 @@ namespace Mono.Interop
         #endregion
 		private string type_name;
 
+		internal bool IsLastReference {
+			get { return ref_count == 1; }
+		}
+
 		[MethodImplAttribute (MethodImplOptions.InternalCall)]
 		private extern static void AddProxy (IntPtr pItf, ref ComInteropProxy proxy);
 
@@ -152,8 +156,13 @@ namespace Mono.Interop
             if ((fromType.Attributes & (TypeAttributes.Import|TypeAttributes.Interface)) == 0)
                 return false;
 
-            if (co.GetInterface (fromType, false) == IntPtr.Zero)
+            if (co.GetInterface (fromType, false) == IntPtr.Zero) {
+#if FEATURE_COMINTEROP
+                if (fromType == typeof (IEnumerable))
+                    return ComDispatch.IsEnumerable (o);
+#endif
                 return false;
+            }
             
             return true;
 		}

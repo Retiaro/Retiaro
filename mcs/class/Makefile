@@ -486,6 +486,7 @@ DISTFILES = \
 	MicrosoftAjaxLibrary/License.htm	\
 	test-helpers/AdminHelper.cs \
 	test-helpers/Configuration.Http.cs \
+	test-helpers/DispatchObject.cs \
 	test-helpers/NetworkHelpers.cs \
 	test-helpers/NunitHelpers.cs \
 	test-helpers/PlatformDetection.cs \

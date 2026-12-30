@@ -3003,6 +3003,12 @@ ves_icall_RuntimeTypeHandle_IsComObject (MonoReflectionTypeHandle ref_type, Mono
 	mono_class_init_checked (klass, error);
 	return_val_if_nok (error, FALSE);
 
+#ifndef DISABLE_COM
+	/* the type of the COM objects that have no managed class */
+	if (klass == mono_class_get_com_object_class ())
+		return TRUE;
+#endif
+
 	return mono_class_is_com_object (klass);
 }
 

@@ -172,6 +172,8 @@ GENERATE_GET_CLASS_WITH_CACHE (idispatch,     "Mono.Interop", "IDispatch")
 GENERATE_GET_CLASS_WITH_CACHE (iunknown,      "Mono.Interop", "IUnknown")
 
 GENERATE_GET_CLASS_WITH_CACHE (com_object, "System", "__ComObject")
+static GENERATE_GET_CLASS_WITH_CACHE (com_dispatch, "Mono.Interop", "ComDispatch")
+static GENERATE_GET_CLASS_WITH_CACHE (ienumerable, "System.Collections", "IEnumerable")
 GENERATE_GET_CLASS_WITH_CACHE (variant,    "System", "Variant")
 static GENERATE_GET_CLASS_WITH_CACHE (date_time, "System", "DateTime");
 static GENERATE_GET_CLASS_WITH_CACHE (decimal, "System", "Decimal");
@@ -686,7 +688,10 @@ cominterop_get_interface_checked (MonoComObjectHandle obj, MonoClass* ic, MonoEr
 	guint8 iid [16];
 	gboolean const found = cominterop_class_guid (ic, iid);
 	g_assert (found);
-	g_assert (MONO_HANDLE_GETVAL (obj, iunknown));
+	if (!MONO_HANDLE_GETVAL (obj, iunknown)) {
+		mono_error_set_generic_error (error, "System.Runtime.InteropServices", "InvalidComObjectException", "COM object that has been separated from its underlying RCW cannot be used.");
+		return NULL;
+	}
 	int const hr = mono_IUnknown_QueryInterface (MONO_HANDLE_GETVAL (obj, iunknown), iid, &itf);
 	if (hr < 0) {
 		g_assert (!itf);
@@ -1106,16 +1111,16 @@ cominterop_get_native_wrapper_adjusted (MonoMethod *method)
 		int mspec_index = i + 1;
 		if (mspecs[mspec_index] == NULL) {
 			mspecs[mspec_index] = cominterop_get_ccw_default_mspec (sig_native->params[i]);
-		}
-	}
-
-	if (method->iflags & METHOD_IMPL_ATTRIBUTE_PRESERVE_SIG) {
-		// move return spec to last param
 		} else if (mspecs[mspec_index]->native == MONO_NATIVE_LPARRAY && sig_native->params[i]->type == MONO_TYPE_SZARRAY &&
 			   sig_native->params[i]->data.klass == mono_defaults.string_class &&
 			   (mspecs[mspec_index]->data.array_data.elem_type == 0 || mspecs[mspec_index]->data.array_data.elem_type == MONO_NATIVE_MAX)) {
 			// strings are BSTR by default in COM
 			mspecs[mspec_index]->data.array_data.elem_type = MONO_NATIVE_BSTR;
+		}
+	}
+
+	if (method->iflags & METHOD_IMPL_ATTRIBUTE_PRESERVE_SIG) {
+		// move return spec to last param
 		if (!MONO_TYPE_IS_VOID (sig->ret) && mspecs[0] == NULL) {			
 			mspecs[0] = cominterop_get_ccw_default_mspec (sig->ret);
 		}
@@ -1315,6 +1320,25 @@ mono_cominterop_get_invoke (MonoMethod *method)
 	mb = mono_mb_new (method->klass, method->name, MONO_WRAPPER_COMINTEROP_INVOKE);
 
 #ifndef DISABLE_JIT
+	/* COM objects are enumerated through DISPID_NEWENUM */
+	if (method->klass == mono_class_get_ienumerable_class ()) {
+		MONO_STATIC_POINTER_INIT (MonoMethod, get_enumerator)
+
+			ERROR_DECL (error);
+			get_enumerator = mono_class_get_method_from_name_checked (mono_class_get_com_dispatch_class (), "GetEnumerator", 1, 0, error);
+			mono_error_assert_ok (error);
+
+		MONO_STATIC_POINTER_INIT_END (MonoMethod, get_enumerator)
+
+		mono_mb_emit_ldarg (mb, 0);
+		mono_mb_emit_managed_call (mb, get_enumerator, NULL);
+		mono_mb_emit_byte (mb, CEE_RET);
+
+		res = mono_mb_create_and_cache (cache, method, mb, sig, sig->param_count + 16);
+		mono_mb_free (mb);
+		return res;
+	}
+
 	/* get real proxy object, which is a ComInteropProxy in this case*/
 	mono_mb_add_local (mb, mono_get_object_type ());
 	mono_mb_emit_ldarg (mb, 0);
@@ -2182,7 +2206,7 @@ ves_icall_System_Runtime_InteropServices_Marshal_IsComObject (MonoObjectHandle o
 	MonoRealProxyHandle real_proxy;
 	return (MonoBoolean)cominterop_object_is_rcw_handle (object, &real_proxy);
 #else
-	g_assert_not_reached ();
+	return FALSE;
 #endif
 }
 
@@ -2270,7 +2294,7 @@ void
 mono_System_ComObject_ReleaseInterfaces (MonoComObjectHandle obj)
 {
 	g_assert (!MONO_HANDLE_IS_NULL (obj));
-	if (!MONO_HANDLE_GETVAL (obj, itf_hash))
+	if (!MONO_HANDLE_GETVAL (obj, iunknown))
 		return;
 
 	mono_cominterop_lock ();
@@ -2280,8 +2304,11 @@ mono_System_ComObject_ReleaseInterfaces (MonoComObjectHandle obj)
 		g_hash_table_remove (rcw_hash, MONO_HANDLE_GETVAL (obj, iunknown));
 	}
 
-	g_hash_table_foreach_remove (MONO_HANDLE_GETVAL (obj, itf_hash), cominterop_rcw_interface_finalizer, NULL);
-	g_hash_table_destroy (MONO_HANDLE_GETVAL (obj, itf_hash));
+	/* it is created with the first interface */
+	if (MONO_HANDLE_GETVAL (obj, itf_hash)) {
+		g_hash_table_foreach_remove (MONO_HANDLE_GETVAL (obj, itf_hash), cominterop_rcw_interface_finalizer, NULL);
+		g_hash_table_destroy (MONO_HANDLE_GETVAL (obj, itf_hash));
+	}
 	mono_IUnknown_Release (MONO_HANDLE_GETVAL (obj, iunknown));
 	MONO_HANDLE_SETVAL (obj, iunknown, MonoIUnknown*, NULL);
 	MONO_HANDLE_SETVAL (obj, itf_hash, GHashTable*, NULL);

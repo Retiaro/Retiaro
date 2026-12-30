@@ -4704,21 +4704,26 @@ namespace System
                     throw new ArgumentException(Environment.GetResourceString("Arg_COMPropSetPut"), "bindingFlags");
                 #endregion
 
-#if FEATURE_REMOTING
+#if MONO
+                // A COM object is always behind a transparent proxy here
+                if (System.Runtime.InteropServices.Marshal.IsComObject(target))
+#elif FEATURE_REMOTING
                 if(!RemotingServices.IsTransparentProxy(target))
 #endif
                 {
                     #region Non-TransparentProxy case
                     if (name == null)
                         throw new ArgumentNullException("name");
-#if MONO
-                    throw new NotImplementedException ();
-#else
                     bool[] isByRef = modifiers == null ? null : modifiers[0].IsByRefArray;
                     
                     // pass LCID_ENGLISH_US if no explicit culture is specified to match the behavior of VB
                     int lcid = (culture == null ? 0x0409 : culture.LCID);
 
+#if MONO
+                    if (!IsInstanceOfType(target))
+                        throw new TargetException(Environment.GetResourceString("RFLCT.Targ_ITargMismatch"));
+                    return Mono.Interop.ComDispatch.InvokeMember(target, name, bindingFlags, providedArgs, isByRef, lcid, namedParams);
+#else
                     return InvokeDispMethod(name, bindingFlags, target, providedArgs, isByRef, lcid, namedParams);
 #endif
                     #endregion
