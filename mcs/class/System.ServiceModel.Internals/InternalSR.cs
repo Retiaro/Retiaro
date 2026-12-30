@@ -1,9 +1,14 @@
 namespace System.Runtime {
 
 	internal static class InternalSR {
+		public static string IncompatibleArgumentType(Type expected, Type actual)
+		{
+			return string.Format("Incompatible argument type: expected {0}, got {1}.", expected, actual);
+		}
+
 		public static string ArgumentNullOrEmpty(string paramName)
 		{
-			return string.Format ("{0} is null or empty");
+			return string.Format ("{0} is null or empty", paramName);
 		}
 		
 		public static string AsyncEventArgsCompletedTwice(Type t)

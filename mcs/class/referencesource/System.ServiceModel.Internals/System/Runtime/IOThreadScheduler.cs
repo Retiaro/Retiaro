@@ -595,13 +595,22 @@ namespace System.Runtime
         [SecurityCritical]
         unsafe class ScheduledOverlapped
         {
+#if MONO
+            // The runtime has no queue of native overlapped structures, the ordinary queue of the thread pool is used.
+            readonly WaitCallback waitCallback;
+#else
             readonly NativeOverlapped* nativeOverlapped;
+#endif
             IOThreadScheduler scheduler;
 
             public ScheduledOverlapped()
             {
+#if MONO
+                this.waitCallback = Fx.ThunkCallback(new WaitCallback(state => IOCallback(0, 0, null)));
+#else
                 this.nativeOverlapped = (new Overlapped()).UnsafePack(
                     Fx.ThunkCallback(new IOCompletionCallback(IOCallback)), null);
+#endif
             }
 
             [Fx.Tag.SecurityNote(Miscellaneous = "note that in some hosts this runs without any user context on the stack")]
@@ -644,7 +653,11 @@ namespace System.Runtime
                 Fx.Assert(iots != null, "Post called with a null scheduler.");
 
                 this.scheduler = iots;
+#if MONO
+                ThreadPool.UnsafeQueueUserWorkItem(this.waitCallback, null);
+#else
                 ThreadPool.UnsafeQueueNativeOverlapped(this.nativeOverlapped);
+#endif
             }
 
             [Fx.Tag.SecurityNote(Miscellaneous = "note that this runs on the finalizer thread")]
@@ -654,7 +667,9 @@ namespace System.Runtime
                 {
                     throw Fx.AssertAndThrowFatal("Cleanup called on an overlapped that is in-flight.");
                 }
+#if !MONO
                 Overlapped.Free(this.nativeOverlapped);
+#endif
             }
         }
     }
