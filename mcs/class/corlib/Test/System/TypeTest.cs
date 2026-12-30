@@ -355,6 +355,24 @@ namespace MonoTests.System
 
 
 		[Test]
+		public void MonoRuntimeIsHiddenOnWindows ()
+		{
+			if (Path.DirectorySeparatorChar != '\\')
+				Assert.Ignore ("Windows only.");
+
+			Assembly corlib = typeof (object).Assembly;
+			Assert.IsNull (Type.GetType ("Mono.Runtime"), "#1");
+			Assert.IsNull (Type.GetType ("mono.runtime, mscorlib", false, true), "#2");
+			Assert.IsNull (corlib.GetType ("Mono.Runtime"), "#3");
+			foreach (Type t in corlib.GetTypes ())
+				Assert.IsFalse (t.FullName == "Mono.Runtime" || t.FullName.StartsWith ("Mono.Runtime+", StringComparison.Ordinal), "#4");
+			Assert.IsNull (Type.GetType ("Mono.Runtime[]"), "#7");
+			Assert.IsNull (corlib.GetType ("Mono.Runtime+CrashReportLogLevel"), "#8");
+			Assert.Throws<TypeLoadException> (() => Type.GetType ("Mono.Runtime", true), "#5");
+			Assert.Throws<TypeLoadException> (() => corlib.GetType ("Mono.Runtime", true), "#6");
+		}
+
+		[Test]
 		public void TestIsAssignableFrom ()
 		{
 			// Simple tests for inheritance

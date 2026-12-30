@@ -1574,6 +1574,89 @@ fail:
 	return MONO_HANDLE_NEW (MonoReflectionType, NULL);
 }
 
+static MonoClass *
+get_mono_runtime_class (void)
+{
+	static MonoClass *klass;
+
+	if (!klass)
+		klass = mono_class_try_load_from_name (mono_defaults.corlib, "Mono", "Runtime");
+	return klass;
+}
+
+/*
+ * Applications look for Mono.Runtime to know that they run on Mono, and then expect
+ * the behavior of Mono on Unix. Hide it on Windows, except from the tools that come
+ * with the runtime: csc.exe uses it to choose how to write symbols and signatures.
+ * WINE_MONO_HIDETYPES forces the choice.
+ */
+static gboolean
+hide_mono_runtime (void)
+{
+	static int hide = -1;
+
+	if (hide < 0) {
+		const char *env = getenv ("WINE_MONO_HIDETYPES");
+		int result = FALSE;
+
+		if (env) {
+			result = strcmp (env, "0") != 0;
+		} else {
+#ifdef HOST_WIN32
+			/* Static constructors run before the main assembly is set */
+			MonoAssembly *main_assembly = mono_assembly_get_main ();
+			if (!main_assembly && mono_get_root_domain ())
+				main_assembly = mono_get_root_domain ()->entry_assembly;
+			const char *dir = main_assembly ? main_assembly->basedir : NULL;
+			const char *root = mono_assembly_getrootdir ();
+
+			result = TRUE;
+			if (dir && root) {
+				while (*root && *dir && (g_ascii_tolower (*root) == g_ascii_tolower (*dir) ||
+							 (strchr ("/\\", *root) && strchr ("/\\", *dir)))) {
+					root++;
+					dir++;
+				}
+				if (!*root)
+					result = FALSE;
+			}
+			/* Not known yet: decide again next time */
+			if (!main_assembly)
+				return result;
+#endif
+		}
+		hide = result;
+	}
+	return hide;
+}
+
+/* Mono.Runtime, its nested types, and arrays, pointers and references to them */
+static gboolean
+is_hidden_type (MonoType *type)
+{
+	MonoClass *hidden = get_mono_runtime_class ();
+	MonoClass *klass = mono_class_from_mono_type_internal (type);
+
+	while (klass && m_class_get_element_class (klass) != klass && (m_class_get_rank (klass) || m_class_get_byval_arg (klass)->type == MONO_TYPE_PTR))
+		klass = m_class_get_element_class (klass);
+	while (klass && m_class_get_nested_in (klass))
+		klass = m_class_get_nested_in (klass);
+
+	return klass && klass == hidden && hide_mono_runtime ();
+}
+
+/* Same for a row of the type table of mscorlib */
+static gboolean
+is_hidden_typedef (MonoImage *image, guint32 index)
+{
+	guint32 token = mono_metadata_make_token (MONO_TABLE_TYPEDEF, index);
+	guint32 parent;
+
+	while ((parent = mono_metadata_nested_in_typedef (image, token)))
+		token = parent;
+	return token == m_class_get_type_token (get_mono_runtime_class ());
+}
+
 MonoReflectionTypeHandle
 ves_icall_System_RuntimeTypeHandle_internal_from_name (MonoStringHandle name,
 					  MonoStackCrawlMark *stack_mark,
@@ -1594,7 +1677,7 @@ ves_icall_System_RuntimeTypeHandle_internal_from_name (MonoStringHandle name,
 	char *str = mono_string_handle_to_utf8 (name, error);
 	goto_if_nok (error, leave);
 
-	if (strcmp(str, "Mono.Runtime") == 0 || strcmp(str, "System.MonoType") == 0)
+	if (strcmp(str, "System.MonoType") == 0)
 	{
 		const char *hidetypes = getenv("WINE_MONO_HIDETYPES");
 
@@ -1610,10 +1693,10 @@ ves_icall_System_RuntimeTypeHandle_internal_from_name (MonoStringHandle name,
 
 	MONO_HANDLE_ASSIGN (type, type_from_parsed_name (&info, (MonoStackCrawlMark*)stack_mark, ignoreCase, &caller_assembly, error));
 
-	if (hide_type)
-		MONO_HANDLE_ASSIGN (type, MONO_HANDLE_NEW (MonoReflectionType, NULL));
-
 	goto_if_nok (error, leave);
+
+	if (hide_type || (!MONO_HANDLE_IS_NULL (type) && is_hidden_type (MONO_HANDLE_GETVAL (type, type))))
+		MONO_HANDLE_ASSIGN (type, MONO_HANDLE_NEW (MonoReflectionType, NULL));
 
 	if (MONO_HANDLE_IS_NULL (type)) {
 		if (throwOnError) {
@@ -4892,6 +4975,9 @@ ves_icall_System_Reflection_Assembly_InternalGetType (MonoReflectionAssemblyHand
 	g_free (str);
 	mono_reflection_free_type_info (&info);
 
+	if (type && is_hidden_type (type))
+		type = NULL;
+
 	if (!type) {
 		if (throwOnError) {
 			ERROR_DECL (inner_error);
@@ -5827,8 +5913,11 @@ mono_module_get_types (MonoDomain *domain, MonoImage *image, MonoArrayHandleOut 
 {
 	MonoTableInfo *tdef = &image->tables [MONO_TABLE_TYPEDEF];
 	int i, count;
+	gboolean hide;
 
 	error_init (error);
+
+	hide = !exportedOnly && image == mono_defaults.corlib && get_mono_runtime_class () && hide_mono_runtime ();
 
 	/* we start the count from 1 because we skip the special type <Module> */
 	if (exportedOnly) {
@@ -5839,6 +5928,12 @@ mono_module_get_types (MonoDomain *domain, MonoImage *image, MonoArrayHandleOut 
 		}
 	} else {
 		count = tdef->rows - 1;
+		if (hide) {
+			for (i = 1; i < tdef->rows; ++i) {
+				if (is_hidden_typedef (image, i + 1))
+					count--;
+			}
+		}
 	}
 	MonoArrayHandle res = mono_array_new_handle (domain, mono_defaults.runtimetype_class, count, error);
 	return_val_if_nok (error, NULL_HANDLE_ARRAY);
@@ -5846,6 +5941,8 @@ mono_module_get_types (MonoDomain *domain, MonoImage *image, MonoArrayHandleOut 
 	return_val_if_nok (error, NULL_HANDLE_ARRAY);
 	count = 0;
 	for (i = 1; i < tdef->rows; ++i) {
+		if (hide && is_hidden_typedef (image, i + 1))
+			continue;
 		if (!exportedOnly || mono_module_type_is_visible (tdef, image, i+1)) {
 			image_get_type (domain, image, tdef, i + 1, count, res, exceptions, exportedOnly, error);
 			return_val_if_nok (error, NULL_HANDLE_ARRAY);
