@@ -1,93 +1,121 @@
-using System;
-using System.Xml.Linq;
+// Generated from the .resx file of the same name; see its header for the origin of the texts.
 
-	public static class SRCore
-	{
-		// external/referencesource/System.Runtime.DurableInstancing$ grep -R SRCore. | sed -e "s/.*SRCore.\([a-zA-Z0-9_]*\).*/\\1/" | sort | uniq | sed -e "s/\(.*\)/public const string \1 = \"\1\";/"
-public const string AsyncTransactionException = "AsyncTransactionException";
-public const string BindLockRequiresCommandFlag = "BindLockRequiresCommandFlag";
-public const string BindReclaimedLockException = "BindReclaimedLockException";
-public const string BindReclaimSucceeded = "BindReclaimSucceeded";
-public const string CannotAcquireLockDefault = "CannotAcquireLockDefault";
-public static string CannotAcquireLockSpecific (object arg1) { return "CannotAcquireLockSpecific"; }
-public static string CannotAcquireLockSpecificWithOwner (object arg1, object arg2) { return "CannotAcquireLockSpecificWithOwner"; }
-public const string CannotCompleteWithKeys = "CannotCompleteWithKeys";
-public const string CannotCreateContextWithNullId = "CannotCreateContextWithNullId";
-public const string CannotInvokeBindingFromNonBinding = "CannotInvokeBindingFromNonBinding";
-public const string CannotInvokeTransactionalFromNonTransactional = "CannotInvokeTransactionalFromNonTransactional";
-public const string CannotReplaceTransaction = "CannotReplaceTransaction";
-public const string CommandExecutionCannotOverlap = "CommandExecutionCannotOverlap";
-public const string CompletedMustNotHaveAssociatedKeys = "CompletedMustNotHaveAssociatedKeys";
-public const string ContextAlreadyBoundToInstance = "ContextAlreadyBoundToInstance";
-public const string ContextAlreadyBoundToLock = "ContextAlreadyBoundToLock";
-public const string ContextAlreadyBoundToOwner = "ContextAlreadyBoundToOwner";
-public const string ContextMustBeBoundToInstance = "ContextMustBeBoundToInstance";
-public const string ContextMustBeBoundToOwner = "ContextMustBeBoundToOwner";
-public const string ContextNotFromThisStore = "ContextNotFromThisStore";
-public const string DoNotCompleteTryCommandWithPendingReclaim = "DoNotCompleteTryCommandWithPendingReclaim";
-public const string ExecuteMustBeNested = "ExecuteMustBeNested";
-public static string GenericInstanceCommand (object arg1) { return "GenericInstanceCommand"; }
-public const string GenericInstanceCommandNull = "GenericInstanceCommandNull";
-public const string GuidCannotBeEmpty = "GuidCannotBeEmpty";
-public const string HandleFreed = "HandleFreed";
-public const string HandleFreedBeforeInitialized = "HandleFreedBeforeInitialized";
-public static string InitialMetadataCannotBeDeleted (object arg1) { return "InitialMetadataCannotBeDeleted"; }
-public const string InstanceCollisionDefault = "InstanceCollisionDefault";
-public static string InstanceCollisionSpecific (Guid arg1) { return "InstanceCollisionSpecific"; }
-public const string InstanceCompleteDefault = "InstanceCompleteDefault";
-public static string InstanceCompleteSpecific (Guid arg1) { return "InstanceCompleteSpecific"; }
-public const string InstanceHandleConflictDefault = "InstanceHandleConflictDefault";
-public static string InstanceHandleConflictSpecific (Guid arg1) { return "InstanceHandleConflictSpecific"; }
-public const string InstanceKeyRequiresValidGuid = "InstanceKeyRequiresValidGuid";
-public const string InstanceLockLostDefault = "InstanceLockLostDefault";
-public static string InstanceLockLostSpecific (Guid arg1) { return "InstanceLockLostSpecific"; }
-public const string InstanceNotReadyDefault = "InstanceNotReadyDefault";
-public static string InstanceNotReadySpecific (Guid arg1) { return "InstanceNotReadySpecific"; }
-public const string InstanceOperationRequiresInstance = "InstanceOperationRequiresInstance";
-public const string InstanceOperationRequiresLock = "InstanceOperationRequiresLock";
-public const string InstanceOperationRequiresNotCompleted = "InstanceOperationRequiresNotCompleted";
-public const string InstanceOperationRequiresNotUninitialized = "InstanceOperationRequiresNotUninitialized";
-public const string InstanceOperationRequiresOwner = "InstanceOperationRequiresOwner";
-public const string InstanceOwnerDefault = "InstanceOwnerDefault";
-public static string InstanceOwnerSpecific (Guid arg1) { return "InstanceOwnerSpecific"; }
-public const string InstanceStoreBoundSameVersionTwice = "InstanceStoreBoundSameVersionTwice";
-public const string InvalidInstanceState = "InvalidInstanceState";
-public const string InvalidKeyArgument = "InvalidKeyArgument";
-public const string InvalidLockToken = "InvalidLockToken";
-public const string KeyAlreadyAssociated = "KeyAlreadyAssociated";
-public const string KeyAlreadyCompleted = "KeyAlreadyCompleted";
-public const string KeyAlreadyUnassociated = "KeyAlreadyUnassociated";
-public const string KeyCollisionDefault = "KeyCollisionDefault";
-public static string KeyCollisionSpecific (object arg1) { return "KeyCollisionSpecific"; }
-public static string KeyCollisionSpecific (object arg1, object arg2, object arg3) { return "KeyCollisionSpecific"; }
-public static string KeyCollisionSpecificKeyOnly (object arg1) { return "KeyCollisionSpecificKeyOnly"; }
-public const string KeyCompleteDefault = "KeyCompleteDefault";
-public static string KeyCompleteSpecific (object arg1) { return "KeyCompleteSpecific"; }
-public const string KeyNotAssociated = "KeyNotAssociated";
-public const string KeyNotCompleted = "KeyNotCompleted";
-public const string KeyNotReadyDefault = "KeyNotReadyDefault";
-public static string KeyNotReadySpecific (object arg1) { return "KeyNotReadySpecific"; }
-public const string LoadedWriteOnlyValue = "LoadedWriteOnlyValue";
-public const string MayBindLockCommandShouldValidateOwner = "MayBindLockCommandShouldValidateOwner";
-public const string MetadataCannotContainNullKey =  "MetadataCannotContainNullKey";
-public static string MetadataCannotContainNullValue (object arg1) { return "MetadataCannotContainNullValue"; }
-public const string MustSetTransactionOnFirstCall = "MustSetTransactionOnFirstCall";
-public static string NameCollisionOnCollect (XName arg1, object arg2) { return "NameCollisionOnCollect"; }
-public static string NameCollisionOnMap (XName arg1, object arg2) { return "NameCollisionOnMap"; }
-public const string OnCancelRequestedThrew = "OnCancelRequestedThrew";
-public const string OnFreeInstanceHandleThrew = "OnFreeInstanceHandleThrew";
-public static string OutsideInstanceExecutionScope (object arg1) { return "OutsideInstanceExecutionScope"; }
-public static string OutsideTransactionalCommand (object arg1) { return "OutsideTransactionalCommand"; }
-public const string OwnerBelongsToWrongStore = "OwnerBelongsToWrongStore";
-public static string PersistencePipelineAbortThrew (object arg1) { return "PersistencePipelineAbortThrew"; }
-public static string ProviderDoesNotSupportCommand (object arg1) { return  "ProviderDoesNotSupportCommand"; }
-public const string StoreReportedConflictingLockTokens = "StoreReportedConflictingLockTokens";
-public const string TimedOutWaitingForLockResolution = "TimedOutWaitingForLockResolution";
-public const string TransactionInDoubtNonHost = "TransactionInDoubtNonHost";
-public const string TransactionRolledBackNonHost = "TransactionRolledBackNonHost";
-public const string TryCommandCannotExecuteSubCommandsAndReduce = "TryCommandCannotExecuteSubCommandsAndReduce";
-public const string UninitializedCannotHaveData = "UninitializedCannotHaveData";
-public const string WaitAlreadyInProgress = "WaitAlreadyInProgress";
-public static string WaitForEventsTimedOut (TimeSpan arg1) { return "WaitForEventsTimedOut"; }
+using System.Globalization;
+using System.Resources;
+
+static class SRCore
+{
+	static ResourceManager manager;
+
+	internal static CultureInfo Culture { get; set; }
+
+	internal static ResourceManager ResourceManager {
+		get { return manager ?? (manager = new ResourceManager ("System.Runtime.DurableInstancing.SRCore", typeof (SRCore).Assembly)); }
 	}
 
+	static string Get (string name)
+	{
+		return ResourceManager.GetString (name, Culture);
+	}
+
+	static string Get (string name, params object[] args)
+	{
+		return string.Format (Culture, ResourceManager.GetString (name, Culture), args);
+	}
+
+	internal static string AlreadyBoundToInstance { get { return Get ("AlreadyBoundToInstance"); } }
+	internal static string AlreadyBoundToOwner { get { return Get ("AlreadyBoundToOwner"); } }
+	internal static string AsyncTransactionException { get { return Get ("AsyncTransactionException"); } }
+	internal static string BindLockRequiresCommandFlag { get { return Get ("BindLockRequiresCommandFlag"); } }
+	internal static string BindReclaimSucceeded { get { return Get ("BindReclaimSucceeded"); } }
+	internal static string BindReclaimedLockException { get { return Get ("BindReclaimedLockException"); } }
+	internal static string CannotAcquireLockDefault { get { return Get ("CannotAcquireLockDefault"); } }
+	internal static string CannotAcquireLockSpecific (object p0) { return Get ("CannotAcquireLockSpecific", new object[] { p0 }); }
+	internal static string CannotAcquireLockSpecificWithOwner (object p0, object p1) { return Get ("CannotAcquireLockSpecificWithOwner", p0, p1); }
+	internal static string CannotCompleteWithKeys { get { return Get ("CannotCompleteWithKeys"); } }
+	internal static string CannotCreateContextWithNullId { get { return Get ("CannotCreateContextWithNullId"); } }
+	internal static string CannotInvokeBindingFromNonBinding { get { return Get ("CannotInvokeBindingFromNonBinding"); } }
+	internal static string CannotInvokeTransactionalFromNonTransactional { get { return Get ("CannotInvokeTransactionalFromNonTransactional"); } }
+	internal static string CannotReplaceTransaction { get { return Get ("CannotReplaceTransaction"); } }
+	internal static string CommandExecutionCannotOverlap { get { return Get ("CommandExecutionCannotOverlap"); } }
+	internal static string CompletedMustNotHaveAssociatedKeys { get { return Get ("CompletedMustNotHaveAssociatedKeys"); } }
+	internal static string ContextAlreadyBoundToInstance { get { return Get ("ContextAlreadyBoundToInstance"); } }
+	internal static string ContextAlreadyBoundToLock { get { return Get ("ContextAlreadyBoundToLock"); } }
+	internal static string ContextAlreadyBoundToOwner { get { return Get ("ContextAlreadyBoundToOwner"); } }
+	internal static string ContextMustBeBoundToInstance { get { return Get ("ContextMustBeBoundToInstance"); } }
+	internal static string ContextMustBeBoundToOwner { get { return Get ("ContextMustBeBoundToOwner"); } }
+	internal static string ContextNotFromThisStore { get { return Get ("ContextNotFromThisStore"); } }
+	internal static string CouldNotResolveNamespacePrefix (object p0) { return Get ("CouldNotResolveNamespacePrefix", new object[] { p0 }); }
+	internal static string DoNotCompleteTryCommandWithPendingReclaim { get { return Get ("DoNotCompleteTryCommandWithPendingReclaim"); } }
+	internal static string ExecuteMustBeNested { get { return Get ("ExecuteMustBeNested"); } }
+	internal static string GenericInstanceCommand (object p0) { return Get ("GenericInstanceCommand", new object[] { p0 }); }
+	internal static string GenericInstanceCommandNull { get { return Get ("GenericInstanceCommandNull"); } }
+	internal static string GuidCannotBeEmpty { get { return Get ("GuidCannotBeEmpty"); } }
+	internal static string HandleFreed { get { return Get ("HandleFreed"); } }
+	internal static string HandleFreedBeforeInitialized { get { return Get ("HandleFreedBeforeInitialized"); } }
+	internal static string IncorrectValueType (object p0, object p1) { return Get ("IncorrectValueType", p0, p1); }
+	internal static string InitialMetadataCannotBeDeleted (object p0) { return Get ("InitialMetadataCannotBeDeleted", new object[] { p0 }); }
+	internal static string InstanceCollisionDefault { get { return Get ("InstanceCollisionDefault"); } }
+	internal static string InstanceCollisionSpecific (object p0) { return Get ("InstanceCollisionSpecific", new object[] { p0 }); }
+	internal static string InstanceCompleteDefault { get { return Get ("InstanceCompleteDefault"); } }
+	internal static string InstanceCompleteSpecific (object p0) { return Get ("InstanceCompleteSpecific", new object[] { p0 }); }
+	internal static string InstanceHandleConflictDefault { get { return Get ("InstanceHandleConflictDefault"); } }
+	internal static string InstanceHandleConflictSpecific (object p0) { return Get ("InstanceHandleConflictSpecific", new object[] { p0 }); }
+	internal static string InstanceKeyRequiresValidGuid { get { return Get ("InstanceKeyRequiresValidGuid"); } }
+	internal static string InstanceLockLostDefault { get { return Get ("InstanceLockLostDefault"); } }
+	internal static string InstanceLockLostSpecific (object p0) { return Get ("InstanceLockLostSpecific", new object[] { p0 }); }
+	internal static string InstanceNotReadyDefault { get { return Get ("InstanceNotReadyDefault"); } }
+	internal static string InstanceNotReadySpecific (object p0) { return Get ("InstanceNotReadySpecific", new object[] { p0 }); }
+	internal static string InstanceOperationRequiresInstance { get { return Get ("InstanceOperationRequiresInstance"); } }
+	internal static string InstanceOperationRequiresLock { get { return Get ("InstanceOperationRequiresLock"); } }
+	internal static string InstanceOperationRequiresNotCompleted { get { return Get ("InstanceOperationRequiresNotCompleted"); } }
+	internal static string InstanceOperationRequiresNotUninitialized { get { return Get ("InstanceOperationRequiresNotUninitialized"); } }
+	internal static string InstanceOperationRequiresOwner { get { return Get ("InstanceOperationRequiresOwner"); } }
+	internal static string InstanceOwnerDefault { get { return Get ("InstanceOwnerDefault"); } }
+	internal static string InstanceOwnerSpecific (object p0) { return Get ("InstanceOwnerSpecific", new object[] { p0 }); }
+	internal static string InstanceRequired { get { return Get ("InstanceRequired"); } }
+	internal static string InstanceStoreBoundSameVersionTwice { get { return Get ("InstanceStoreBoundSameVersionTwice"); } }
+	internal static string InvalidInstanceState { get { return Get ("InvalidInstanceState"); } }
+	internal static string InvalidKeyArgument { get { return Get ("InvalidKeyArgument"); } }
+	internal static string InvalidLockToken { get { return Get ("InvalidLockToken"); } }
+	internal static string KeyAlreadyAssociated { get { return Get ("KeyAlreadyAssociated"); } }
+	internal static string KeyAlreadyCompleted { get { return Get ("KeyAlreadyCompleted"); } }
+	internal static string KeyAlreadyUnassociated { get { return Get ("KeyAlreadyUnassociated"); } }
+	internal static string KeyCollisionDefault { get { return Get ("KeyCollisionDefault"); } }
+	internal static string KeyCollisionSpecific (object p0, object p1, object p2) { return Get ("KeyCollisionSpecific", p0, p1, p2); }
+	internal static string KeyCollisionSpecificKeyOnly (object p0) { return Get ("KeyCollisionSpecificKeyOnly", new object[] { p0 }); }
+	internal static string KeyCompleteDefault { get { return Get ("KeyCompleteDefault"); } }
+	internal static string KeyCompleteSpecific (object p0) { return Get ("KeyCompleteSpecific", new object[] { p0 }); }
+	internal static string KeyNotAssociated { get { return Get ("KeyNotAssociated"); } }
+	internal static string KeyNotCompleted { get { return Get ("KeyNotCompleted"); } }
+	internal static string KeyNotReadyDefault { get { return Get ("KeyNotReadyDefault"); } }
+	internal static string KeyNotReadySpecific (object p0) { return Get ("KeyNotReadySpecific", new object[] { p0 }); }
+	internal static string LoadOpAssociateKeysCannotContainLookupKey { get { return Get ("LoadOpAssociateKeysCannotContainLookupKey"); } }
+	internal static string LoadOpFreeKeyRequiresAcceptUninitialized { get { return Get ("LoadOpFreeKeyRequiresAcceptUninitialized"); } }
+	internal static string LoadOpKeyMustBeValid { get { return Get ("LoadOpKeyMustBeValid"); } }
+	internal static string LoadedWriteOnlyValue { get { return Get ("LoadedWriteOnlyValue"); } }
+	internal static string MayBindLockCommandShouldValidateOwner { get { return Get ("MayBindLockCommandShouldValidateOwner"); } }
+	internal static string MetadataCannotContainNullKey { get { return Get ("MetadataCannotContainNullKey"); } }
+	internal static string MetadataCannotContainNullValue (object p0) { return Get ("MetadataCannotContainNullValue", new object[] { p0 }); }
+	internal static string MustSetTransactionOnFirstCall { get { return Get ("MustSetTransactionOnFirstCall"); } }
+	internal static string NameCollisionOnCollect (object p0, object p1) { return Get ("NameCollisionOnCollect", p0, p1); }
+	internal static string NameCollisionOnMap (object p0, object p1) { return Get ("NameCollisionOnMap", p0, p1); }
+	internal static string NullAssignedToValueType (object p0) { return Get ("NullAssignedToValueType", new object[] { p0 }); }
+	internal static string OnCancelRequestedThrew { get { return Get ("OnCancelRequestedThrew"); } }
+	internal static string OnFreeInstanceHandleThrew { get { return Get ("OnFreeInstanceHandleThrew"); } }
+	internal static string OutsideInstanceExecutionScope (object p0) { return Get ("OutsideInstanceExecutionScope", new object[] { p0 }); }
+	internal static string OutsideTransactionalCommand (object p0) { return Get ("OutsideTransactionalCommand", new object[] { p0 }); }
+	internal static string OwnerBelongsToWrongStore { get { return Get ("OwnerBelongsToWrongStore"); } }
+	internal static string OwnerRequired { get { return Get ("OwnerRequired"); } }
+	internal static string PersistencePipelineAbortThrew (object p0) { return Get ("PersistencePipelineAbortThrew", new object[] { p0 }); }
+	internal static string ProviderDoesNotSupportCommand (object p0) { return Get ("ProviderDoesNotSupportCommand", new object[] { p0 }); }
+	internal static string StoreReportedConflictingLockTokens { get { return Get ("StoreReportedConflictingLockTokens"); } }
+	internal static string TimedOutWaitingForLockResolution { get { return Get ("TimedOutWaitingForLockResolution"); } }
+	internal static string TransactionInDoubtNonHost { get { return Get ("TransactionInDoubtNonHost"); } }
+	internal static string TransactionRolledBackNonHost { get { return Get ("TransactionRolledBackNonHost"); } }
+	internal static string TryCommandCannotExecuteSubCommandsAndReduce { get { return Get ("TryCommandCannotExecuteSubCommandsAndReduce"); } }
+	internal static string UninitializedCannotHaveData { get { return Get ("UninitializedCannotHaveData"); } }
+	internal static string ValidateUnlockInstance { get { return Get ("ValidateUnlockInstance"); } }
+	internal static string WaitAlreadyInProgress { get { return Get ("WaitAlreadyInProgress"); } }
+	internal static string WaitForEventsTimedOut (object p0) { return Get ("WaitForEventsTimedOut", new object[] { p0 }); }
+}

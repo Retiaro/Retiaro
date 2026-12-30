@@ -5,6 +5,7 @@ include ../../build/rules.make
 LIBRARY = System.Runtime.DurableInstancing.dll
 LIB_REFS = System System.Xml System.Core System.Xml.Linq System.Transactions System.ServiceModel.Internals System.Runtime.Serialization
 LIB_MCS_FLAGS =
+RESOURCE_DEFS = System.Runtime.DurableInstancing.SRCore,SRCore.resx
 
 ifdef MOBILE_PROFILE
 KEYFILE = ../silverlight.pub
