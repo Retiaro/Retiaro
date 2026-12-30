@@ -93,6 +93,94 @@ namespace MonoTests.System.Configuration {
 				Directory.Delete (tempFolder, true);
 		}
 		
+		[Test]
+		public void CollectionsOfMachineConfigAreInherited ()
+		{
+			const string sections = @"<configSections>
+				<section name='appSettings' type='System.Configuration.AppSettingsSection, System.Configuration, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a' />
+				<section name='connectionStrings' type='System.Configuration.ConnectionStringsSection, System.Configuration, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a' />
+				</configSections>";
+			var map = new ExeConfigurationFileMap ();
+			map.MachineConfigFilename = Path.Combine (tempFolder, "inherited-machine.config");
+			map.ExeConfigFilename = Path.Combine (tempFolder, "inherited-exe.config");
+			File.WriteAllText (map.MachineConfigFilename, "<configuration>" + sections + @"
+				<appSettings><add key='m' value='machine'/><add key='both' value='machine'/><add key='gone' value='machine'/></appSettings>
+				<connectionStrings><add name='cm' connectionString='machine'/></connectionStrings></configuration>");
+			File.WriteAllText (map.ExeConfigFilename, @"<configuration>
+				<appSettings><add key='e' value='exe'/><add key='both' value='exe'/><remove key='gone'/></appSettings>
+				<connectionStrings><add name='ce' connectionString='exe'/></connectionStrings></configuration>");
+
+			SysConfig config = ConfigurationManager.OpenMappedExeConfiguration (map, ConfigurationUserLevel.None);
+			KeyValueConfigurationCollection settings = config.AppSettings.Settings;
+			Assert.AreEqual ("exe", settings ["e"].Value, "#1");
+			Assert.IsNotNull (settings ["m"], "#2");
+			Assert.AreEqual ("machine", settings ["m"].Value, "#3");
+			Assert.AreEqual ("exe", settings ["both"].Value, "#4");
+			Assert.IsNull (settings ["gone"], "#5");
+			Assert.IsNotNull (config.ConnectionStrings.ConnectionStrings ["cm"], "#6");
+			Assert.IsNotNull (config.ConnectionStrings.ConnectionStrings ["ce"], "#7");
+
+			settings.Add ("new", "exe");
+			config.Save (ConfigurationSaveMode.Modified);
+			string saved = File.ReadAllText (map.ExeConfigFilename);
+			StringAssert.Contains ("\"new\"", saved, "#8");
+			Assert.IsFalse (saved.Contains ("\"m\""), "#9");
+		}
+
+		const string SomeSections = @"<configSections>
+			<section name='appSettings' type='System.Configuration.AppSettingsSection, System.Configuration, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a' />
+			<section name='connectionStrings' type='System.Configuration.ConnectionStringsSection, System.Configuration, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a' />
+			</configSections>";
+
+		SysConfig OpenMapped (string machine, string exe, out string exeFile)
+		{
+			var map = new ExeConfigurationFileMap ();
+			map.MachineConfigFilename = Path.Combine (tempFolder, "mapped-machine.config");
+			map.ExeConfigFilename = exeFile = Path.Combine (tempFolder, "mapped-exe.config");
+			File.WriteAllText (map.MachineConfigFilename, "<configuration>" + machine + "</configuration>");
+			File.WriteAllText (map.ExeConfigFilename, "<configuration>" + exe + "</configuration>");
+			return ConfigurationManager.OpenMappedExeConfiguration (map, ConfigurationUserLevel.None);
+		}
+
+		[Test]
+		public void ConfigSourceWithMachineConfig ()
+		{
+			File.WriteAllText (Path.Combine (tempFolder, "source-a.config"), "<appSettings><add key='a' value='source'/></appSettings>");
+			File.WriteAllText (Path.Combine (tempFolder, "source-c.config"), "<connectionStrings><add name='c' connectionString='source'/></connectionStrings>");
+			const string exe = "<appSettings configSource='source-a.config'/><connectionStrings configSource='source-c.config'/>";
+			const string values = "<appSettings><add key='m' value='machine'/></appSettings><connectionStrings><add name='cm' connectionString='machine'/></connectionStrings>";
+			string file;
+
+			foreach (string machine in new [] { SomeSections, SomeSections + values }) {
+				SysConfig config = OpenMapped (machine, exe, out file);
+				Assert.AreEqual ("source", config.AppSettings.Settings ["a"].Value, "#1");
+				Assert.AreEqual ("source", config.ConnectionStrings.ConnectionStrings ["c"].ConnectionString, "#2");
+			}
+		}
+
+		[Test]
+		public void SaveUnchangedKeepsFile ()
+		{
+			string file;
+			SysConfig config = OpenMapped (SomeSections, "<!-- kept --><appSettings/>", out file);
+			Assert.AreEqual (0, config.AppSettings.Settings.Count, "#1");
+			config.Save (ConfigurationSaveMode.Modified);
+			StringAssert.Contains ("<!-- kept -->", File.ReadAllText (file), "#2");
+		}
+
+		[Test]
+		public void DuplicateOfMachineConfig ()
+		{
+			string file;
+			SysConfig config = OpenMapped (SomeSections + "<connectionStrings><add name='x' connectionString='machine'/></connectionStrings>",
+				"<connectionStrings><add name='x' connectionString='exe'/></connectionStrings>", out file);
+			Assert.Throws<ConfigurationErrorsException> (() => config.GetSection ("connectionStrings"), "#1");
+
+			config = OpenMapped (SomeSections + "<connectionStrings><add name='x' connectionString='machine'/></connectionStrings>",
+				"<connectionStrings><remove name='x'/><add name='x' connectionString='exe'/></connectionStrings>", out file);
+			Assert.AreEqual ("exe", config.ConnectionStrings.ConnectionStrings ["x"].ConnectionString, "#2");
+		}
+
 		[Test] // OpenExeConfiguration (ConfigurationUserLevel)
 		[Category ("NotWorking")] // bug #323622
 		public void OpenExeConfiguration1_Remote ()

@@ -864,7 +864,8 @@ namespace System.Configuration
 				PropertySourceInfo rootInfo = new PropertySourceInfo(_reader);
 				_elementTagName = _reader.Name;
 				_values.SetValue(_reader.Name, null, ConfigurationValueFlags.Modified, rootInfo);
-				_values.SetValue(DefaultCollectionPropertyName, defaultCollection, ConfigurationValueFlags.Modified, rootInfo);
+				// Not the field: it can still be null, and that would drop what Reset got from the parent
+				_values.SetValue(DefaultCollectionPropertyName, GetDefaultCollection (), ConfigurationValueFlags.Inherited, rootInfo);
 				_bElementPresent = true;
 			}
 
