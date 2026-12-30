@@ -10,7 +10,9 @@
 
 using NUnit.Framework;
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Reflection;
 
 using MonoTests.Helpers;
@@ -94,6 +96,90 @@ namespace MonoTests.System.IO
 			using (var tmp = new TempDirectory ()) {
 				FileSystemWatcher fw = new FileSystemWatcher (tmp.Path, "*");
 				fw.Path = "*";
+			}
+		}
+
+		[Test]
+		public void EventNames ()
+		{
+			using (var tmp = new TempDirectory ()) {
+				string name = Path.Combine ("sub", "file.txt");
+				Directory.CreateDirectory (Path.Combine (tmp.Path, "sub"));
+				FileSystemEventArgs created = null;
+				using (var done = new ManualResetEvent (false))
+				using (var fw = new FileSystemWatcher (tmp.Path)) {
+					fw.IncludeSubdirectories = true;
+					fw.Created += (o, e) => { created = e; done.Set (); };
+					fw.EnableRaisingEvents = true;
+					File.WriteAllText (Path.Combine (tmp.Path, name), "x");
+					Assert.IsTrue (done.WaitOne (10000), "Created");
+				}
+				Assert.AreEqual (name, created.Name, "Name");
+				Assert.AreEqual (Path.Combine (tmp.Path, name), created.FullPath, "FullPath");
+			}
+		}
+
+		static void WaitForEvent (List<string> events, string expected)
+		{
+			for (int i = 0; i < 100; i++) {
+				lock (events) {
+					if (events.Contains (expected))
+						return;
+				}
+				Thread.Sleep (100);
+			}
+			lock (events)
+				Assert.Fail ("No " + expected + " in: " + string.Join (" ", events.ToArray ()));
+		}
+
+		static FileSystemWatcher CreateLoggingWatcher (string path, string filter, List<string> events)
+		{
+			var fw = new FileSystemWatcher (path, filter);
+			FileSystemEventHandler handler = (o, e) => { lock (events) events.Add (e.ChangeType + ":" + e.Name); };
+			fw.IncludeSubdirectories = true;
+			fw.Created += handler;
+			fw.Deleted += handler;
+			fw.EnableRaisingEvents = true;
+			return fw;
+		}
+
+		[Test]
+		public void FilterWithoutWildcardsInSubdirectory ()
+		{
+			using (var tmp = new TempDirectory ()) {
+				var events = new List<string> ();
+				string sub = Path.Combine (tmp.Path, "sub");
+				File.WriteAllText (Path.Combine (tmp.Path, "file.txt"), "x");
+				Directory.CreateDirectory (sub);
+				using (CreateLoggingWatcher (tmp.Path, "file.txt", events)) {
+					File.WriteAllText (Path.Combine (sub, "file.txt"), "x");
+					WaitForEvent (events, "Created:" + Path.Combine ("sub", "file.txt"));
+					Directory.Delete (sub, true);
+					WaitForEvent (events, "Deleted:" + Path.Combine ("sub", "file.txt"));
+					File.Delete (Path.Combine (tmp.Path, "file.txt"));
+					WaitForEvent (events, "Deleted:file.txt");
+				}
+			}
+		}
+
+		[Test]
+		public void ChangePathWhileEnabled ()
+		{
+			using (var tmp = new TempDirectory ()) {
+				var events = new List<string> ();
+				string longer = Path.Combine (Path.Combine (tmp.Path, "a rather long name"), "sub");
+				Directory.CreateDirectory (longer);
+				File.WriteAllText (Path.Combine (tmp.Path, "old.txt"), "x");
+				using (var fw = CreateLoggingWatcher (tmp.Path, "*.txt", events)) {
+					fw.EnableRaisingEvents = false;
+					File.Delete (Path.Combine (tmp.Path, "old.txt"));
+					fw.EnableRaisingEvents = true;
+					fw.Path = longer;
+					File.WriteAllText (Path.Combine (longer, "new.txt"), "x");
+					WaitForEvent (events, "Created:new.txt");
+				}
+				lock (events)
+					Assert.AreEqual ("Created:new.txt", string.Join (" ", events.ToArray ()));
 			}
 		}
 

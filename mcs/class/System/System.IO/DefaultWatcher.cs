@@ -38,20 +38,21 @@ namespace System.IO {
 	class DefaultWatcherData {
 		public FileSystemWatcher FSW;
 		public string Directory;
-		public string FileMask; // If NoWildcards, contains the full path to the file.
+		public string FileMask;
 		public bool IncludeSubdirs;
 		public bool Enabled;
-		public bool NoWildcards;
 		public DateTime DisabledTime;
 
 		public object FilesLock = new object ();
 		public Dictionary<string, FileData> Files;
+		public int Scan; // Number of the current pass over the directories.
 	}
 
 	class FileData {
 		public string Directory;
 		public FileAttributes Attributes;
 		public bool NotExists;
+		public int Scan; // Last pass that looked at Directory.
 		public DateTime CreationTime;
 		public DateTime LastWriteTime;
 	}
@@ -95,25 +96,21 @@ namespace System.IO {
 			}
 
 			lock (watches) {
+				// Start afresh: the monitor thread may still be using the previous data.
 				data = (DefaultWatcherData) watches [fsw];
-				if (data == null) {
-					data = new DefaultWatcherData ();
-					data.Files = new Dictionary<string, FileData>();
-					watches [fsw] = data;
-				}
+				if (data != null)
+					data.Enabled = false;
 
+				data = new DefaultWatcherData ();
+				data.Files = new Dictionary<string, FileData>();
 				data.FSW = fsw;
 				data.Directory = fsw.FullPath;
-				data.NoWildcards = !fsw.Pattern.HasWildcard;
-				if (data.NoWildcards)
-					data.FileMask = Path.Combine (data.Directory, fsw.MangledFilter);
-				else
-					data.FileMask = fsw.MangledFilter;
-
+				data.FileMask = fsw.MangledFilter;
 				data.IncludeSubdirs = fsw.IncludeSubdirectories;
 				data.Enabled = true;
 				data.DisabledTime = DateTime.MaxValue;
 				UpdateDataAndDispatch (data, false);
+				watches [fsw] = data;
 			}
 		}
 
@@ -166,7 +163,8 @@ namespace System.IO {
 						bool remove = UpdateDataAndDispatch (data, true);
 						if (remove)
 							lock (watches)
-								watches.Remove (data.FSW);
+								if (watches [data.FSW] == data)
+									watches.Remove (data.FSW);
 					}
 				}
 			}
@@ -183,13 +181,21 @@ namespace System.IO {
 					(DateTime.UtcNow - data.DisabledTime).TotalSeconds > 5);
 			}
 
+			data.Scan++;
 			DoFiles (data, data.Directory, dispatch);
 			return false;
 		}
 
-		static void DispatchEvents (FileSystemWatcher fsw, FileAction action, string filename)
+		static void DispatchEvents (DefaultWatcherData data, FileAction action, string filename)
 		{
+			if (!data.Enabled)
+				return;
+
+			FileSystemWatcher fsw = data.FSW;
 			RenamedEventArgs renamed = null;
+
+			// The events carry the name relative to the watched directory.
+			filename = filename.Substring (data.Directory.Length).TrimStart (Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
 			lock (fsw) {
 				fsw.DispatchEvents (action, filename, ref renamed);
@@ -203,28 +209,73 @@ namespace System.IO {
 		static string [] NoStringsArray = new string [0];
 		void DoFiles (DefaultWatcherData data, string directory, bool dispatch)
 		{
-			bool direxists = Directory.Exists (directory);
-			if (direxists && data.IncludeSubdirs) {
-				foreach (string d in Directory.GetDirectories (directory))
-					DoFiles (data, d, dispatch);
+			string [] subdirs = NoStringsArray;
+			string [] files = NoStringsArray;
+
+			if (Directory.Exists (directory)) {
+				try {
+					if (data.IncludeSubdirs)
+						subdirs = Directory.GetDirectories (directory);
+					files = Directory.GetFileSystemEntries (directory, data.FileMask);
+				} catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) {
+					// Either it was just deleted, or it cannot be read: its files are then left as they were.
+					if (Directory.Exists (directory)) {
+						KeepFiles (data, directory);
+						return;
+					}
+					subdirs = files = NoStringsArray;
+				}
 			}
 
-			string [] files = null;
-			if (!direxists) {
-				files = NoStringsArray;
-			} else if (!data.NoWildcards) {
-				files = Directory.GetFileSystemEntries (directory, data.FileMask);
-			} else {
-				// The pattern does not have wildcards
-				if (File.Exists (data.FileMask) || Directory.Exists (data.FileMask))
-					files = new string [] { data.FileMask };
-				else
-					files = NoStringsArray;
-			}
+			foreach (string d in subdirs)
+				DoFiles (data, d, dispatch);
+
+			if (dispatch && directory == data.Directory)
+				RemoveUnvisitedFiles (data);
 
 			lock (data.FilesLock) {
 				if (data.Enabled)
 					IterateAndModifyFilesData (data, directory, dispatch, files);
+			}
+		}
+
+		void KeepFiles (DefaultWatcherData data, string directory)
+		{
+			string prefix = directory + Path.DirectorySeparatorChar;
+			lock (data.FilesLock) {
+				foreach (FileData fd in data.Files.Values) {
+					if (fd.Directory == directory || fd.Directory.StartsWith (prefix, StringComparison.Ordinal))
+						fd.Scan = data.Scan;
+				}
+			}
+		}
+
+		// The files of the subdirectories that no longer exist.
+		void RemoveUnvisitedFiles (DefaultWatcherData data)
+		{
+			lock (data.FilesLock) {
+				if (!data.Enabled)
+					return;
+
+				List<string> removed = null;
+				foreach (var entry in data.Files) {
+					FileData fd = entry.Value;
+					if (fd.Scan == data.Scan || fd.Directory == data.Directory)
+						continue;
+
+					if (removed == null)
+						removed = new List<string> ();
+
+					removed.Add (entry.Key);
+				}
+
+				if (removed == null)
+					return;
+
+				foreach (string filename in removed) {
+					data.Files.Remove (filename);
+					DispatchEvents (data, FileAction.Removed, filename);
+				}
 			}
 		}
 
@@ -233,15 +284,19 @@ namespace System.IO {
 			/* Set all as untested */
 			foreach (var entry in data.Files) {
 				FileData fd = entry.Value;
-				if (fd.Directory == directory)
+				if (fd.Directory == directory) {
 					fd.NotExists = true;
+					fd.Scan = data.Scan;
+				}
 			}
 
 			/* New files */
 			foreach (string filename in files) {
 				if (!data.Files.TryGetValue (filename, out var fd)) {
 					try {
-						data.Files.Add (filename, CreateFileData (directory, filename));
+						fd = CreateFileData (directory, filename);
+						fd.Scan = data.Scan;
+						data.Files.Add (filename, fd);
 					} catch {
 						// The file might have been removed in the meanwhile
 						data.Files.Remove (filename);
@@ -249,7 +304,7 @@ namespace System.IO {
 					}
 
 					if (dispatch)
-						DispatchEvents (data.FSW, FileAction.Added, filename);
+						DispatchEvents (data, FileAction.Added, filename);
 				} else if (fd.Directory == directory) {
 					fd.NotExists = false;
 				}
@@ -268,7 +323,7 @@ namespace System.IO {
 						removed = new List<string> ();
 
 					removed.Add (filename);
-					DispatchEvents (data.FSW, FileAction.Removed, filename);
+					DispatchEvents (data, FileAction.Removed, filename);
 				}
 			}
 
@@ -283,6 +338,9 @@ namespace System.IO {
 			foreach (var entry in data.Files) {
 				var filename = entry.Key;
 				FileData fd = entry.Value;
+				if (fd.Directory != directory)
+					continue;
+
 				DateTime creation, write;
 				try {
 					creation = File.GetCreationTime (filename);
@@ -293,14 +351,14 @@ namespace System.IO {
 						removed = new List<string> ();
 
 					removed.Add (filename);
-					DispatchEvents (data.FSW, FileAction.Removed, filename);
+					DispatchEvents (data, FileAction.Removed, filename);
 					continue;
 				}
 
 				if (creation != fd.CreationTime || write != fd.LastWriteTime) {
 					fd.CreationTime = creation;
 					fd.LastWriteTime = write;
-					DispatchEvents (data.FSW, FileAction.Modified, filename);
+					DispatchEvents (data, FileAction.Modified, filename);
 				}
 			}
 
