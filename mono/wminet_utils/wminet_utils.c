@@ -783,19 +783,6 @@ BlessIWbemServicesObject (IUnknown *object, BSTR user, BSTR password, BSTR autho
 }
 
 /*
- * Windows gives proxies, and a proxy always has IClientSecurity. The WMI of
- * Wine and ReactOS runs in this process, and some of its objects do not: there
- * is no connection to secure then, so this is not an error.
- */
-static BOOL
-is_in_process_wmi (IUnknown *object)
-{
-	HMODULE owner, wbemprox = GetModuleHandleW (L"wbemprox.dll");
-
-	return wbemprox && GetModuleHandleExW (GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR) object->lpVtbl, &owner) && owner == wbemprox;
-}
-
-/*
  * Secure and wrap the object that a call returned. When that is not possible,
  * release it and set *result to NULL.
  */
@@ -808,11 +795,8 @@ give_result (HRESULT call_result, IUnknown *object, void *result, const IID *iid
 	if (SUCCEEDED (hr) && !object)
 		return E_INVALIDARG;
 
-	if (SUCCEEDED (hr)) {
+	if (SUCCEEDED (hr))
 		hr = secure_proxy (object, user, password, authority, imp_level, authn_level);
-		if (hr == E_NOINTERFACE && is_in_process_wmi (object))
-			hr = S_OK;
-	}
 	if (FAILED (hr)) {
 		if (object)
 			IUnknown_Release (object);
@@ -894,7 +878,7 @@ ExecNotificationQueryWmi (BSTR language, BSTR query, LONG flags, IWbemContext *c
 	return GIVE_RESULT (hr, object, result, &IID_IEnumWbemClassObject, &enumerator_vtbl);
 }
 
-/* The WMI of some systems gives no result object when the call succeeds. */
+/* As in .NET Framework, it is not an error when the call succeeds and gives no result object. */
 
 HRESULT WINAPI
 PutInstanceWmi (IWbemClassObject *instance, LONG flags, IWbemContext *context, IWbemCallResult **result, DWORD authn_level, DWORD imp_level, IWbemServices *services, BSTR user, BSTR password, BSTR authority)
