@@ -201,6 +201,30 @@ namespace MonoTests.System.Security.Cryptography.X509Certificates {
 			}
 		}
 
+		static bool HasStatus (X509Certificate2 certificate, X509ChainStatusFlags status)
+		{
+			var chain = new X509Chain ();
+			chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+			Assert.IsFalse (chain.Build (certificate), "untrusted");
+			foreach (var s in chain.ChainStatus)
+				if ((s.Status & status) != 0)
+					return true;
+			return false;
+		}
+
+		[Test]
+		public void EcKey_Chain ()
+		{
+			var certificate = new X509Certificate2 (Convert.FromBase64String (Ec), Password);
+			Assert.AreEqual (certificate.Subject, certificate.Issuer, "self-signed");
+			Assert.IsTrue (HasStatus (certificate, X509ChainStatusFlags.UntrustedRoot), "UntrustedRoot");
+			Assert.IsFalse (HasStatus (certificate, X509ChainStatusFlags.NotSignatureValid), "valid signature");
+
+			var data = certificate.RawData;
+			data [data.Length - 1] ^= 1;
+			Assert.IsTrue (HasStatus (new X509Certificate2 (data), X509ChainStatusFlags.NotSignatureValid), "damaged signature");
+		}
+
 		[Test]
 		[Category ("NotDotNet")] // which exports the key too
 		public void EcKey_Export ()

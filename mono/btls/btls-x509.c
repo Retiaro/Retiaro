@@ -313,6 +313,17 @@ mono_btls_x509_get_pubkey (X509 *x509)
 }
 
 int
+mono_btls_x509_verify (X509 *x509, X509 *issuer)
+{
+	EVP_PKEY *pkey = X509_get_pubkey (issuer);
+	int ret = pkey != NULL && X509_verify (x509, pkey) == 1;
+
+	EVP_PKEY_free (pkey);
+	ERR_clear_error ();
+	return ret;
+}
+
+int
 mono_btls_x509_get_subject_key_identifier (X509 *x509, uint8_t **buffer, int *size)
 {
 	ASN1_OCTET_STRING *skid;

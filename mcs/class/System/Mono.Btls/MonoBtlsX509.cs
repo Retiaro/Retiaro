@@ -122,6 +122,9 @@ namespace Mono.Btls
 		extern static IntPtr mono_btls_x509_get_pubkey (IntPtr handle);
 
 		[DllImport (BTLS_DYLIB, CallingConvention = CallingConvention.Cdecl)]
+		extern static int mono_btls_x509_verify (IntPtr handle, IntPtr issuer);
+
+		[DllImport (BTLS_DYLIB, CallingConvention = CallingConvention.Cdecl)]
 		extern static int mono_btls_x509_get_subject_key_identifier (IntPtr handle, out IntPtr data, out int size);
 
 		[DllImport (BTLS_DYLIB, CallingConvention = CallingConvention.Cdecl)]
@@ -405,6 +408,15 @@ namespace Mono.Btls
 			var handle = mono_btls_x509_get_pubkey (Handle.DangerousGetHandle ());
 			CheckError (handle != IntPtr.Zero);
 			return new MonoBtlsKey (new MonoBtlsKey.BoringKeyHandle (handle));
+		}
+
+		public static bool Verify (byte[] certificate, byte[] issuer)
+		{
+			using (var x509 = LoadFromData (certificate, MonoBtlsX509Format.DER))
+			using (var issuerX509 = LoadFromData (issuer, MonoBtlsX509Format.DER))
+				return mono_btls_x509_verify (
+					x509.Handle.DangerousGetHandle (),
+					issuerX509.Handle.DangerousGetHandle ()) == 1;
 		}
 
 		public void Print (MonoBtlsBio bio)

@@ -110,6 +110,9 @@ MONO_API EVP_PKEY *
 mono_btls_x509_get_pubkey (X509 *x509);
 
 MONO_API int
+mono_btls_x509_verify (X509 *x509, X509 *issuer);
+
+MONO_API int
 mono_btls_x509_get_subject_key_identifier (X509 *x509, uint8_t **buffer, int *size);
 
 MONO_API int

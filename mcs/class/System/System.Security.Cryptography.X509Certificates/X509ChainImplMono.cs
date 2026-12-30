@@ -55,7 +55,7 @@ namespace System.Security.Cryptography.X509Certificates {
 		private int max_path_length;
 		private X500DistinguishedName working_issuer_name;
 //		private string working_public_key_algorithm;
-		private AsymmetricAlgorithm working_public_key;
+		private X509Certificate2 working_public_key;
 
 		// other flags
 		private X509ChainElement bce_restriction;
@@ -494,7 +494,7 @@ namespace System.Security.Cryptography.X509Certificates {
 			// 6.1.2.g - working public key algorithm
 //			working_public_key_algorithm = certificate.PublicKey.Oid.Value;
 			// 6.1.2.h-i - our key contains both the "working public key" and "working public key parameters" data
-			working_public_key = certificate.PublicKey.Key;
+			working_public_key = certificate;
 			// 6.1.2.j - working issuer name
 			working_issuer_name = certificate.IssuerName;
 			// 6.1.2.k - this integer is initialized to n, is decremented for each non-self-issued, certificate and
@@ -533,7 +533,7 @@ namespace System.Security.Cryptography.X509Certificates {
 
 			bool root = (working_public_key == null);
 			// 6.1.3.a.1 - check signature (with special case to deal with root certificates)
-			if (!IsSignedWith (certificate, root ? certificate.PublicKey.Key : working_public_key)) {
+			if (!IsSignedWith (certificate, root ? certificate : working_public_key)) {
 				// another special case where only an end-entity is available and can't be verified.
 				// In this case we do not report an invalid signature (since this is unknown)
 				if (root || (n != elements.Count - 1) || IsSelfIssued (certificate)) {
@@ -601,7 +601,7 @@ namespace System.Security.Cryptography.X509Certificates {
 			// 6.1.4.c
 			working_issuer_name = certificate.SubjectName;
 			// 6.1.4.d-e - our key includes both the public key and it's parameters
-			working_public_key = certificate.PublicKey.Key;
+			working_public_key = certificate;
 			// 6.1.4.f
 //			working_public_key_algorithm = certificate.PublicKey.Oid.Value;
 
@@ -699,8 +699,18 @@ namespace System.Security.Cryptography.X509Certificates {
 			}
 		}
 
-		private bool IsSignedWith (X509Certificate2 signed, AsymmetricAlgorithm pubkey)
+		private static bool HasECPublicKey (X509Certificate2 certificate)
 		{
+			return certificate.PublicKey.Oid.Value == "1.2.840.10045.2.1";
+		}
+
+		private bool IsSignedWith (X509Certificate2 signed, X509Certificate2 issuer)
+		{
+#if MONO_FEATURE_BTLS
+			if (HasECPublicKey (issuer))
+				return Mono.Btls.MonoBtlsX509.Verify (signed.RawData, issuer.RawData);
+#endif
+			var pubkey = issuer.PublicKey.Key;
 			if (pubkey == null)
 				return false;
 			// Sadly X509Certificate2 doesn't expose the signature nor the tbs (to be signed) structure
@@ -851,7 +861,7 @@ namespace System.Security.Cryptography.X509Certificates {
 				// checks and we loose the "why" of the failure
 				// note #2: we do this before other tests as an invalid signature could be a hacked CRL
 				// (so anything within can't be trusted)
-				if (!crl.VerifySignature (ca_cert.PublicKey.Key)) {
+				if (HasECPublicKey (ca_cert) || !crl.VerifySignature (ca_cert.PublicKey.Key)) {
 					return X509ChainStatusFlags.RevocationStatusUnknown;
 				}
 
