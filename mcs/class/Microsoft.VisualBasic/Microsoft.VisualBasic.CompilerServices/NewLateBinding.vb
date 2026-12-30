@@ -36,6 +36,13 @@ Namespace Microsoft.VisualBasic.CompilerServices
         End Sub
         <DebuggerStepThrough(), DebuggerHidden()> _
         Public Shared Function LateCall(ByVal Instance As Object, ByVal Type As Type, ByVal MemberName As String, ByVal Arguments As Object(), ByVal ArgumentNames As String(), ByVal TypeArguments As Type(), ByVal CopyBack As Boolean(), ByVal IgnoreReturn As Boolean) As Object
+            If LateBinding.IsCom(Instance) Then
+                Dim flags As System.Reflection.BindingFlags = System.Reflection.BindingFlags.InvokeMethod
+                If IgnoreReturn Then
+                    flags = flags Or System.Reflection.BindingFlags.IgnoreReturn
+                End If
+                Return LateBinding.ComInvoke(Instance, MemberName, flags, Arguments, ArgumentNames, CopyBack)
+            End If
             Return LateBinding.LateGet(Instance, Type, MemberName, Arguments, ArgumentNames, CopyBack)
         End Function
         <DebuggerStepThrough(), DebuggerHidden()> _
@@ -64,13 +71,20 @@ Namespace Microsoft.VisualBasic.CompilerServices
         End Sub
         <DebuggerStepThrough(), DebuggerHidden()> _
         Public Shared Sub LateSet(ByVal Instance As Object, ByVal Type As Type, ByVal MemberName As String, ByVal Arguments As Object(), ByVal ArgumentNames As String(), ByVal TypeArguments As Type(), ByVal OptimisticSet As Boolean, ByVal RValueBase As Boolean, ByVal CallType As CallType)
+            If LateBinding.IsCom(Instance) Then
+                Try
+                    LateBinding.ComSet(Instance, MemberName, Arguments, ArgumentNames, CallType)
+                Catch exc As MissingMemberException When OptimisticSet
+                End Try
+                Return
+            End If
             LateSetComplex(Instance, Type, MemberName, Arguments, ArgumentNames, TypeArguments, OptimisticSet, RValueBase)
         End Sub
         <DebuggerStepThrough(), DebuggerHidden()> _
         Public Shared Sub LateSetComplex(ByVal Instance As Object, ByVal Type As Type, ByVal MemberName As String, ByVal Arguments As Object(), ByVal ArgumentNames As String(), ByVal TypeArguments As Type(), ByVal OptimisticSet As Boolean, ByVal RValueBase As Boolean)
             Try
                 LateSet(Instance, Type, MemberName, Arguments, ArgumentNames, TypeArguments)
-            Catch exc As MissingMethodException When OptimisticSet
+            Catch exc As MissingMemberException When OptimisticSet
                 ' Suppress exception for missing method
             End Try
         End Sub

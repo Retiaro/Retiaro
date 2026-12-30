@@ -30,6 +30,7 @@
 
 Imports System
 Imports System.Reflection
+Imports System.Runtime.InteropServices
 Imports System.Globalization
 Imports System.Diagnostics
 
@@ -43,13 +44,72 @@ Namespace Microsoft.VisualBasic.CompilerServices
             End Get
         End Property
 
+        Friend Shared Function IsCom(ByVal o As Object) As Boolean
+            Return o IsNot Nothing AndAlso Marshal.IsComObject(o)
+        End Function
+
+        ' A call on a COM object. An empty name is the default member.
+        Friend Shared Function ComInvoke(ByVal o As Object, ByVal name As String, ByVal kind As BindingFlags, ByVal args() As Object, ByVal paramnames() As String, ByVal CopyBack() As Boolean) As Object
+            Dim modifiers() As ParameterModifier = Nothing
+            If CopyBack IsNot Nothing AndAlso args IsNot Nothing AndAlso args.Length > 0 Then
+                Dim modifier As New ParameterModifier(args.Length)
+                For i As Integer = 0 To Math.Min(args.Length, CopyBack.Length) - 1
+                    modifier(i) = CopyBack(i)
+                Next
+                modifiers = New ParameterModifier() {modifier}
+            End If
+
+            Dim flags As BindingFlags = kind Or BindingFlags.IgnoreCase Or BindingFlags.Instance Or BindingFlags.Public Or BindingFlags.OptionalParamBinding
+            Try
+                Return o.GetType().InvokeMember(name, flags, Nothing, o, args, modifiers, Nothing, paramnames)
+            Catch e As COMException When e.ErrorCode = &H80020006 ' DISP_E_UNKNOWNNAME
+                Throw New MissingMemberException("Public member '" & name & "' on type '" & o.GetType().Name.Replace("__", "_") & "' not found.")
+            Catch e As TargetInvocationException
+                Throw e.InnerException
+            End Try
+        End Function
+
+        Friend Shared Sub ComSet(ByVal o As Object, ByVal name As String, ByVal args() As Object, ByVal paramnames() As String, ByVal kind As CallType)
+            Dim flags As BindingFlags
+            If kind = CallType.Set Then
+                flags = BindingFlags.PutRefDispProperty
+                If args.Length > 0 AndAlso args(args.Length - 1) Is Nothing Then
+                    args = DirectCast(args.Clone(), Object())
+                    args(args.Length - 1) = New DispatchWrapper(Nothing)
+                End If
+            ElseIf kind = CallType.Let Then
+                flags = BindingFlags.PutDispProperty
+            Else
+                flags = BindingFlags.SetProperty
+                If args.Length > 0 Then
+                    Dim value As Object = args(args.Length - 1)
+                    If TypeOf value Is ValueType OrElse TypeOf value Is String OrElse TypeOf value Is Array OrElse _
+                       TypeOf value Is DBNull OrElse TypeOf value Is Missing OrElse TypeOf value Is CurrencyWrapper Then
+                        flags = BindingFlags.PutDispProperty
+                    ElseIf value IsNot Nothing Then
+                        flags = BindingFlags.PutRefDispProperty
+                    End If
+                End If
+            End If
+            ComInvoke(o, name, flags, args, paramnames, Nothing)
+        End Sub
+
         <DebuggerStepThrough(), DebuggerHidden()> _
         Public Shared Sub LateCall(ByVal o As Object, ByVal objType As System.Type, ByVal name As String, ByVal args() As Object, ByVal paramnames() As String, ByVal CopyBack() As Boolean)
+            If IsCom(o) Then
+                ComInvoke(o, name, BindingFlags.InvokeMethod Or BindingFlags.IgnoreReturn, args, paramnames, CopyBack)
+                Return
+            End If
             LateGet(o, objType, name, args, paramnames, CopyBack)
         End Sub
 
         <DebuggerStepThrough(), DebuggerHidden()> _
         Public Shared Sub LateIndexSet(ByVal o As Object, ByVal args() As Object, ByVal paramnames() As String)
+            If IsCom(o) Then
+                ComSet(o, "", args, paramnames, Nothing)
+                Return
+            End If
+
             Dim realType As System.Type = o.GetType()
             Dim flags As BindingFlags
 
@@ -87,13 +147,18 @@ Namespace Microsoft.VisualBasic.CompilerServices
             'FIXME
 			Try
             	LateIndexSet(o, args, paramnames)
-			Catch exc As MissingMethodException When OptimisticSet
+			Catch exc As MissingMemberException When OptimisticSet
 				' Suppress exception for missing method
 			End Try
         End Sub
 
         <DebuggerStepThrough(), DebuggerHidden()> _
         Public Shared Sub LateSet(ByVal o As Object, ByVal objType As System.Type, ByVal name As String, ByVal args() As Object, ByVal paramnames() As String)
+            If IsCom(o) Then
+                ComSet(o, name, args, paramnames, Nothing)
+                Return
+            End If
+
             Dim realType As System.Type = objType
             If realType Is Nothing Then
                 realType = o.GetType()
@@ -133,6 +198,14 @@ Namespace Microsoft.VisualBasic.CompilerServices
 
         <DebuggerStepThrough(), DebuggerHidden()> _
         Public Shared Sub LateSetComplex(ByVal o As Object, ByVal objType As System.Type, ByVal name As String, ByVal args() As Object, ByVal paramnames() As String, ByVal OptimisticSet As Boolean, ByVal RValueBase As Boolean)
+            If IsCom(o) Then
+                Try
+                    ComSet(o, name, args, paramnames, Nothing)
+                Catch e As MissingMemberException When OptimisticSet
+                End Try
+                Return
+            End If
+
             'FIXME
             Try
                 LateSet(o, objType, name, args, paramnames)
@@ -143,6 +216,10 @@ Namespace Microsoft.VisualBasic.CompilerServices
 
         <DebuggerStepThrough(), DebuggerHidden()> _
         Public Shared Function LateGet(ByVal o As Object, ByVal objType As System.Type, ByVal name As String, ByVal args() As Object, ByVal paramnames() As String, ByVal CopyBack() As Boolean) As Object
+            If IsCom(o) Then
+                Return ComInvoke(o, name, BindingFlags.InvokeMethod Or BindingFlags.GetProperty, args, paramnames, CopyBack)
+            End If
+
             Dim realType As System.Type = objType
             If realType Is Nothing Then
                 realType = o.GetType()
@@ -175,6 +252,10 @@ Namespace Microsoft.VisualBasic.CompilerServices
 
         <DebuggerStepThrough(), DebuggerHidden()> _
         Public Shared Function LateIndexGet(ByVal o As Object, ByVal args() As Object, ByVal paramnames() As String) As Object
+            If IsCom(o) Then
+                Return ComInvoke(o, "", BindingFlags.InvokeMethod Or BindingFlags.GetProperty, args, paramnames, Nothing)
+            End If
+
             Dim realType As System.Type = o.GetType()
             Dim flags As BindingFlags
             If realType.IsArray Then

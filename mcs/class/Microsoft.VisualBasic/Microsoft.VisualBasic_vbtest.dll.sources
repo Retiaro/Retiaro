@@ -5,6 +5,7 @@ Microsoft.VisualBasic.CompilerServices/DateTypeTest.vb
 Microsoft.VisualBasic.CompilerServices/DecimalTypeTest.vb
 Microsoft.VisualBasic.CompilerServices/DoubleTypeTest.vb
 Microsoft.VisualBasic.CompilerServices/IntegerTypeTest.vb
+Microsoft.VisualBasic.CompilerServices/LateBindingComTests.vb
 Microsoft.VisualBasic.CompilerServices/LateBindingTests.vb
 Microsoft.VisualBasic.CompilerServices/LateBindingTests2.vb
 Microsoft.VisualBasic.CompilerServices/LateBindingTests3.vb

@@ -41,6 +41,18 @@ Namespace Microsoft.VisualBasic.CompilerServices
         End Sub
         <MonoLimitation("CallType.Let options is not supported.")> _
         Public Shared Function CallByName(ByVal Instance As Object, ByVal MethodName As String, ByVal UseCallType As CallType, ByVal ParamArray Arguments As Object()) As Object
+            If LateBinding.IsCom(Instance) Then
+                Select Case UseCallType
+                    Case CallType.Get
+                        Return LateBinding.LateGet(Instance, Nothing, MethodName, Arguments, Nothing, Nothing)
+                    Case CallType.Method
+                        Return NewLateBinding.LateCall(Instance, Nothing, MethodName, Arguments, Nothing, Nothing, Nothing, False)
+                    Case CallType.Let, CallType.Set
+                        LateBinding.ComSet(Instance, MethodName, Arguments, Nothing, UseCallType)
+                        Return Nothing
+                End Select
+            End If
+
             Select Case UseCallType
                 Case CallType.Get
                     Return LateBinding.LateGet(Instance, Instance.GetType(), MethodName, Arguments, Nothing, Nothing)
