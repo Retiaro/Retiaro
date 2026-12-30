@@ -41,6 +41,17 @@ namespace MonoTests.System.Runtime.InteropServices {
 	public class RuntimeEnvironmentTest {
 
 		[Test]
+		public void SystemConfigurationFileInFrameworkDirectory ()
+		{
+			if (Path.DirectorySeparatorChar != '\\')
+				Assert.Ignore ("Windows only.");
+
+			string expected = Path.Combine (Environment.GetEnvironmentVariable ("windir"), "Microsoft.NET",
+				IntPtr.Size == 8 ? "Framework64" : "Framework", "v4.0.30319", "CONFIG", "machine.config");
+			Assert.AreEqual (expected.ToUpperInvariant (), RuntimeEnvironment.SystemConfigurationFile.ToUpperInvariant ());
+		}
+
+		[Test]
 		[Category ("MobileNotWorking")]
 		public void SystemConfigurationFile ()
 		{

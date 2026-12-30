@@ -67,6 +67,41 @@ namespace System.Configuration
 			}
 		}
 		
+		// An installer keeps a machine.config that is already there, as applications may have changed
+		// it. Declare the sections that the files made for an older version of Mono do not have.
+		internal void AddMissingMachineSections (Configuration cfg, string streamName)
+		{
+			AddMissingSection (cfg, streamName, "System.Windows.Forms.ApplicationConfigurationSection",
+				"System.Configuration.AppSettingsSection, System.Configuration, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a");
+
+			const string serialization = "system.runtime.serialization";
+			if (GetChildSection (serialization) != null)
+				return;
+
+			SectionGroupInfo group = GetChildGroup (serialization);
+			if (group == null) {
+				group = new SectionGroupInfo (serialization, "System.Runtime.Serialization.Configuration.SerializationSectionGroup, System.Runtime.Serialization, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089");
+				group.StreamName = streamName;
+				group.ConfigHost = cfg.ConfigHost;
+				AddChild (group);
+			}
+			group.AddMissingSection (cfg, streamName, "dataContractSerializer",
+				"System.Runtime.Serialization.Configuration.DataContractSerializerSection, System.Runtime.Serialization, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089");
+		}
+
+		void AddMissingSection (Configuration cfg, string streamName, string name, string type)
+		{
+			if (HasChild (name))
+				return;
+
+			SectionInfo section = new SectionInfo ();
+			section.Name = name;
+			section.TypeName = type;
+			section.StreamName = streamName;
+			section.ConfigHost = cfg.ConfigHost;
+			AddChild (section);
+		}
+
 		public void Clear ()
 		{
 			modified = true;

@@ -153,6 +153,12 @@ namespace System.Configuration
 			if (Name == null || TypeName == null)
 				ThrowException ("Required attribute missing", reader);
 
+			// The machine.config of older versions names the handler of .NET Framework 1.1,
+			// but System.dll expects the section of the later versions.
+			const string oldHandler = "System.Diagnostics.DiagnosticsConfigurationHandler,";
+			if (Name == "system.diagnostics" && TypeName.StartsWith (oldHandler, StringComparison.Ordinal))
+				TypeName = "System.Diagnostics.SystemDiagnosticsSection," + TypeName.Substring (oldHandler.Length);
+
 			reader.MoveToElement();
 			reader.Skip ();
 		}

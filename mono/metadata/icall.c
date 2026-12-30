@@ -7666,18 +7666,68 @@ ves_icall_RuntimeMethodHandle_GetFunctionPointer (MonoMethod *method, MonoError 
 }
 
 
+#ifdef HOST_WIN32
+/*
+ * The machine.config that installers know and change is the one of the .NET Framework
+ * directory. Use it when it was installed with the runtime, which settings.map tells:
+ * .NET Framework does not have that file, and System.Web looks for it next to machine.config.
+ */
+static gchar *
+get_framework_machine_config_path (void)
+{
+	gunichar2 windir [MAX_PATH];
+	gchar *root, *dir, *path, *map;
+	guint len;
+
+	if (g_hasenv ("MONO_CFG_DIR"))
+		return NULL;
+
+	len = GetSystemWindowsDirectoryW (windir, MAX_PATH);
+	if (!len || len >= MAX_PATH)
+		return NULL;
+
+	root = g_utf16_to_utf8 (windir, len, NULL, NULL, NULL);
+	if (!root)
+		return NULL;
+
+	dir = g_build_path (G_DIR_SEPARATOR_S, root, "Microsoft.NET",
+		sizeof (gpointer) == 8 ? "Framework64" : "Framework", "v4.0.30319", "CONFIG", (const char*)NULL);
+	path = g_build_path (G_DIR_SEPARATOR_S, dir, "machine.config", (const char*)NULL);
+	map = g_build_path (G_DIR_SEPARATOR_S, dir, "settings.map", (const char*)NULL);
+
+	if (!g_file_test (path, G_FILE_TEST_IS_REGULAR) || !g_file_test (map, G_FILE_TEST_IS_REGULAR)) {
+		g_free (path);
+		path = NULL;
+	}
+
+	g_free (map);
+	g_free (dir);
+	g_free (root);
+	return path;
+}
+#endif
+
 MonoStringHandle
 ves_icall_System_Configuration_DefaultConfig_get_machine_config_path (MonoError *error)
 {
-	gchar *path;
+	gchar *path = NULL;
 
 	const char *mono_cfg_dir = mono_get_config_dir ();
 	if (!mono_cfg_dir)
 		return mono_string_new_handle (mono_domain_get (), "", error);
 
-	path = g_build_path (G_DIR_SEPARATOR_S, mono_cfg_dir, "mono", mono_get_runtime_info ()->framework_version, "machine.config", (const char*)NULL);
+#ifdef HOST_WIN32
+	path = get_framework_machine_config_path ();
+#endif
+	if (!path)
+		path = g_build_path (G_DIR_SEPARATOR_S, mono_cfg_dir, "mono", mono_get_runtime_info ()->framework_version, "machine.config", (const char*)NULL);
 
+#ifdef HOST_WIN32
+	/* Applications compare it with paths, or split it */
+	g_strdelimit (path, '/', '\\');
+#else
 	mono_icall_make_platform_path (path);
+#endif
 
 	MonoStringHandle mcpath = mono_string_new_handle (mono_domain_get (), path, error);
 	g_free (path);

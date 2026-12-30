@@ -567,6 +567,9 @@ namespace System.Configuration {
 					ThrowException ("Unrecognized attribute in <configSections>.", reader);
 				
 				rootGroup.ReadConfig (this, fileName, reader);
+
+				if (parent == null)
+					rootGroup.AddMissingMachineSections (this, fileName);
 			}
 			
 			rootGroup.ReadRootData (reader, this, true);

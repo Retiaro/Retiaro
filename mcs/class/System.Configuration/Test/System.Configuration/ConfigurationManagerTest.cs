@@ -181,6 +181,41 @@ namespace MonoTests.System.Configuration {
 			Assert.AreEqual ("exe", config.ConnectionStrings.ConnectionStrings ["x"].ConnectionString, "#2");
 		}
 
+		[Test]
+		public void SectionsMissingInOldMachineConfig ()
+		{
+			if (RuntimeInformation.FrameworkDescription.StartsWith (".NET Framework", StringComparison.Ordinal))
+				Assert.Ignore ("Only for files made by Mono.");
+
+			string file;
+			SysConfig config = OpenMapped (SomeSections, @"
+				<System.Windows.Forms.ApplicationConfigurationSection><add key='DpiAwareness' value='PerMonitorV2'/></System.Windows.Forms.ApplicationConfigurationSection>
+				<system.runtime.serialization><dataContractSerializer/></system.runtime.serialization>
+				<appSettings><add key='a' value='exe'/></appSettings>", out file);
+			Assert.AreEqual ("exe", config.AppSettings.Settings ["a"].Value, "#1");
+			var forms = (AppSettingsSection) config.GetSection ("System.Windows.Forms.ApplicationConfigurationSection");
+			Assert.AreEqual ("PerMonitorV2", forms.Settings ["DpiAwareness"].Value, "#2");
+		}
+
+		[Test]
+		public void OldDiagnosticsHandlerInMachineConfig ()
+		{
+			// .NET Framework never had this type in the machine.config of version 2.0 and later, Mono did.
+			if (RuntimeInformation.FrameworkDescription.StartsWith (".NET Framework", StringComparison.Ordinal))
+				Assert.Ignore ("Only for files made by Mono.");
+
+			string file = Path.Combine (tempFolder, "old-machine.config");
+			File.WriteAllText (file, @"<configuration><configSections>
+				<section name='system.diagnostics' type='System.Diagnostics.DiagnosticsConfigurationHandler, System, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089' />
+				</configSections><system.diagnostics><trace autoflush='true' /></system.diagnostics></configuration>");
+
+			SysConfig config = ConfigurationManager.OpenMappedMachineConfiguration (new ConfigurationFileMap (file));
+			ConfigurationSection section = config.GetSection ("system.diagnostics");
+			Assert.AreEqual ("System.Diagnostics.SystemDiagnosticsSection", section.GetType ().FullName, "#1");
+			object trace = section.ElementInformation.Properties ["trace"].Value;
+			Assert.AreEqual (true, ((ConfigurationElement) trace).ElementInformation.Properties ["autoflush"].Value, "#2");
+		}
+
 		[Test] // OpenExeConfiguration (ConfigurationUserLevel)
 		[Category ("NotWorking")] // bug #323622
 		public void OpenExeConfiguration1_Remote ()
