@@ -371,7 +371,8 @@ namespace System.Runtime.Remoting
 		[ReliabilityContractAttribute (Consistency.WillNotCorruptState, Cer.Success)]
 		public static RealProxy GetRealProxy (object proxy)
 		{
-			if (!IsTransparentProxy(proxy)) throw new RemotingException("Cannot get the real proxy from an object that is not a transparent proxy.");
+			if (!IsTransparentProxy (proxy))
+				return null;
 			return (RealProxy)((TransparentProxy)proxy)._rp;
 		}
 

@@ -488,6 +488,13 @@ namespace MonoTests.Remoting
 			}
 		}
 
+		[Test]
+		public void GetRealProxyWithoutProxy ()
+		{
+			Assert.IsNull (RemotingServices.GetRealProxy (new object ()), "#1");
+			Assert.IsNull (RemotingServices.GetRealProxy (AppDomain.CurrentDomain), "#2");
+		}
+
 		// Tests GetRealProxy
 		[Test]
 		public void GetRealProxy ()
