@@ -462,6 +462,61 @@ mono_metadata_module_mvid (MonoImage *image)
 	return (const guint8*) mono_metadata_guid_heap (image, module_cols [MONO_MODULE_MVID]);
 }
 
+/*
+ * check_heaps:
+ *
+ *   Check the first row of the main tables, to refuse an image with a wrong heap.
+ */
+static gboolean
+check_heaps (MonoImage *image)
+{
+	static const struct { guint8 table, name, signature; } columns [] = {
+		{ MONO_TABLE_MODULE, MONO_MODULE_NAME, 0 },
+		{ MONO_TABLE_TYPEDEF, MONO_TYPEDEF_NAME, 0 },
+		{ MONO_TABLE_METHOD, MONO_METHOD_NAME, MONO_METHOD_SIGNATURE },
+		{ MONO_TABLE_ASSEMBLY, MONO_ASSEMBLY_NAME, 0 }
+	};
+
+	for (int i = 0; i < G_N_ELEMENTS (columns); ++i) {
+		MonoTableInfo *table = &image->tables [columns [i].table];
+
+		/* An image for metadata updates continues the heaps of another one */
+		if (!table->rows || !table->base || image->minimal_delta)
+			continue;
+		if (mono_metadata_decode_row_col (table, 0, columns [i].name) >= image->heap_strings.size)
+			return FALSE;
+		if (columns [i].signature && mono_metadata_decode_row_col (table, 0, columns [i].signature) >= image->heap_blob.size)
+			return FALSE;
+	}
+	return TRUE;
+}
+
+/*
+ * read_heap_header:
+ *
+ *   Read the stream header at PTR into HEAP, if this is the first heap with this name, and into LAST
+ * if it is not NULL.
+ */
+static gboolean
+read_heap_header (MonoImage *image, const char *ptr, MonoStreamHeader *heap, MonoStreamHeader *last)
+{
+	const guint32 offset = read32 (ptr);
+	const guint32 size = read32 (ptr + 4);
+
+	if ((guint64)(image->raw_metadata - image->raw_data) + offset + size > image->raw_data_len)
+		return FALSE;
+
+	if (!heap->data) {
+		heap->data = image->raw_metadata + offset;
+		heap->size = size;
+	}
+	if (last) {
+		last->data = image->raw_metadata + offset;
+		last->size = size;
+	}
+	return TRUE;
+}
+
 static gboolean
 load_metadata_ptrs (MonoImage *image, MonoCLIImageInfo *iinfo)
 {
@@ -470,6 +525,9 @@ load_metadata_ptrs (MonoImage *image, MonoCLIImageInfo *iinfo)
 	int i;
 	guint32 pad;
 	char *ptr;
+	const char *end = image->raw_data + image->raw_data_len;
+	gboolean use_first_heaps = FALSE;
+	MonoStreamHeader last_heap_strings, last_heap_us, last_heap_blob, last_heap_guid;
 	
 	offset = mono_cli_rva_image_map (image, iinfo->cli_cli_header.ch_metadata.rva);
 	if (offset == INVALID_ADDRESS)
@@ -477,7 +535,8 @@ load_metadata_ptrs (MonoImage *image, MonoCLIImageInfo *iinfo)
 
 	size = iinfo->cli_cli_header.ch_metadata.size;
 
-	if (offset + size > image->raw_data_len)
+	/* The signature and what is before the version string take 16 bytes */
+	if ((guint64)offset + size > image->raw_data_len || image->raw_data_len - offset < 16)
 		return FALSE;
 	image->raw_metadata = image->raw_data + offset;
 
@@ -495,6 +554,9 @@ load_metadata_ptrs (MonoImage *image, MonoCLIImageInfo *iinfo)
 
 		version_string_len = read32 (ptr);
 		ptr += 4;
+		/* The flags and the number of streams come next, maybe after some padding */
+		if ((guint64)version_string_len + 8 > end - ptr)
+			return FALSE;
 		image->version = g_strndup (ptr, version_string_len);
 		ptr += version_string_len;
 		pad = ptr - image->raw_metadata;
@@ -510,35 +572,37 @@ load_metadata_ptrs (MonoImage *image, MonoCLIImageInfo *iinfo)
 	ptr += 2;
 
 	for (i = 0; i < streams; i++){
+		if (ptr >= end - 8 || !memchr (ptr + 8, 0, end - ptr - 8))
+			return FALSE;
 		if (strncmp (ptr + 8, "#~", 3) == 0 && !image->heap_tables.data){
-			image->heap_tables.data = image->raw_metadata + read32 (ptr);
-			image->heap_tables.size = read32 (ptr + 4);
+			if (!read_heap_header (image, ptr, &image->heap_tables, NULL))
+				return FALSE;
 			ptr += 8 + 3;
-		} else if (strncmp (ptr + 8, "#Strings", 9) == 0 && !image->heap_strings.data){
-			image->heap_strings.data = image->raw_metadata + read32 (ptr);
-			image->heap_strings.size = read32 (ptr + 4);
+		} else if (strncmp (ptr + 8, "#Strings", 9) == 0) {
+			if (!read_heap_header (image, ptr, &image->heap_strings, &last_heap_strings))
+				return FALSE;
 			ptr += 8 + 9;
-		} else if (strncmp (ptr + 8, "#US", 4) == 0 && !image->heap_us.data){
-			image->heap_us.data = image->raw_metadata + read32 (ptr);
-			image->heap_us.size = read32 (ptr + 4);
+		} else if (strncmp (ptr + 8, "#US", 4) == 0) {
+			if (!read_heap_header (image, ptr, &image->heap_us, &last_heap_us))
+				return FALSE;
 			ptr += 8 + 4;
-		} else if (strncmp (ptr + 8, "#Blob", 6) == 0 && !image->heap_blob.data){
-			image->heap_blob.data = image->raw_metadata + read32 (ptr);
-			image->heap_blob.size = read32 (ptr + 4);
+		} else if (strncmp (ptr + 8, "#Blob", 6) == 0) {
+			if (!read_heap_header (image, ptr, &image->heap_blob, &last_heap_blob))
+				return FALSE;
 			ptr += 8 + 6;
-		} else if (strncmp (ptr + 8, "#GUID", 6) == 0 && !image->heap_guid.data){
-			image->heap_guid.data = image->raw_metadata + read32 (ptr);
-			image->heap_guid.size = read32 (ptr + 4);
+		} else if (strncmp (ptr + 8, "#GUID", 6) == 0) {
+			if (!read_heap_header (image, ptr, &image->heap_guid, &last_heap_guid))
+				return FALSE;
 			ptr += 8 + 6;
 		} else if (strncmp (ptr + 8, "#-", 3) == 0 && !image->heap_tables.data) {
-			image->heap_tables.data = image->raw_metadata + read32 (ptr);
-			image->heap_tables.size = read32 (ptr + 4);
+			if (!read_heap_header (image, ptr, &image->heap_tables, NULL))
+				return FALSE;
 			ptr += 8 + 3;
 			image->uncompressed_metadata = TRUE;
 			mono_trace (G_LOG_LEVEL_DEBUG, MONO_TRACE_ASSEMBLY, "Assembly '%s' has the non-standard metadata heap #-.\nRecompile it correctly (without the /incremental switch or in Release mode).", image->name);
 		} else if (strncmp (ptr + 8, "#Pdb", 5) == 0 && !image->heap_pdb.data) {
-			image->heap_pdb.data = image->raw_metadata + read32 (ptr);
-			image->heap_pdb.size = read32 (ptr + 4);
+			if (!read_heap_header (image, ptr, &image->heap_pdb, NULL))
+				return FALSE;
 			ptr += 8 + 5;
 		} else if (strncmp (ptr + 8, "#JTD", 5) == 0 && !image->minimal_delta) {
 			// See https://github.com/dotnet/runtime/blob/110282c71b3f7e1f91ea339953f4a0eba362a62c/src/libraries/System.Reflection.Metadata/src/System/Reflection/Metadata/MetadataReader.cs#L165-L175
@@ -548,7 +612,10 @@ load_metadata_ptrs (MonoImage *image, MonoCLIImageInfo *iinfo)
 			mono_trace (G_LOG_LEVEL_INFO, MONO_TRACE_METADATA_UPDATE, "Image '%s' has a minimal delta marker", image->name);
 			ptr += 8 + 5;
 		} else {
-			g_message ("Unknown heap type: %s\n", ptr + 8);
+			/* .NET Framework also reads the metadata in another way when this heap exists */
+			if (strcmp (ptr + 8, "#Schema") == 0)
+				use_first_heaps = TRUE;
+			mono_trace (G_LOG_LEVEL_INFO, MONO_TRACE_ASSEMBLY, "Unknown heap type: %s", ptr + 8);
 			ptr += 8 + strlen (ptr + 8) + 1;
 		}
 		pad = ptr - image->raw_metadata;
@@ -556,7 +623,25 @@ load_metadata_ptrs (MonoImage *image, MonoCLIImageInfo *iinfo)
 			ptr += 4 - (pad % 4);
 	}
 
-	{
+	if (!image->heap_tables.data || !image->heap_strings.data)
+		return FALSE;
+
+	/*
+	 * Obfuscators add fake heaps, with the name of a real one. .NET Framework uses the last heap
+	 * of each name, except with the heaps #- or #Schema: it uses the first one then.
+	 */
+	if (!image->uncompressed_metadata && !use_first_heaps) {
+		image->heap_strings = last_heap_strings;
+		if (image->heap_us.data)
+			image->heap_us = last_heap_us;
+		if (image->heap_blob.data)
+			image->heap_blob = last_heap_blob;
+		if (image->heap_guid.data)
+			image->heap_guid = last_heap_guid;
+	}
+
+#ifdef ENABLE_METADATA_UPDATE
+	if (image->heap_strings.size > 0) {
 		/* Compute the precise size of the string heap by walking back over the trailing nul padding.
 		 *
 		 * ENC minimal delta images require the precise size of the base image string heap to be known.
@@ -564,20 +649,23 @@ load_metadata_ptrs (MonoImage *image, MonoCLIImageInfo *iinfo)
 		const char *p;
 		p = image->heap_strings.data + image->heap_strings.size - 1;
 		pad = 0;
-		while (p [0] == '\0' && p [-1] == '\0') {
+		while (p > image->heap_strings.data && p [0] == '\0' && p [-1] == '\0') {
 			p--;
 			pad++;
 		}
 		image->heap_strings.size -= pad;
 	}
+#endif
 
-	i = ((MonoImageLoader*)image->loader)->load_tables (image);
+	if (!((MonoImageLoader*)image->loader)->load_tables (image))
+		return FALSE;
 
 	if (!image->metadata_only) {
-		g_assert (image->heap_guid.data);
-		g_assert (image->heap_guid.size >= 16);
+		guint8 guid [16] = { 0 };
 
-		image->guid = mono_guid_to_string ((guint8*)image->heap_guid.data);
+		if (image->heap_guid.size >= 16)
+			memcpy (guid, image->heap_guid.data, 16);
+		image->guid = mono_guid_to_string (guid);
 	} else {
 		const guint8 *guid = mono_metadata_module_mvid (image);
 		if (guid)
@@ -592,7 +680,7 @@ load_metadata_ptrs (MonoImage *image, MonoCLIImageInfo *iinfo)
 		}
 	}
 
-	return i;
+	return TRUE;
 }
 
 /*
@@ -606,7 +694,11 @@ load_tables (MonoImage *image)
 	guint64 valid_mask;
 	int valid = 0, table;
 	int heap_sizes;
-	
+	const char *end = image->raw_data + image->raw_data_len;
+
+	if (end - heap_tables < 24)
+		return FALSE;
+
 	heap_sizes = heap_tables [6];
 	image->idx_string_wide = ((heap_sizes & 0x01) == 1);
 	image->idx_guid_wide   = ((heap_sizes & 0x02) == 2);
@@ -631,6 +723,8 @@ load_tables (MonoImage *image)
 			image->tables [table].rows = 0;
 			continue;
 		}
+		if (end - (const char *)rows < 4)
+			return FALSE;
 		if (table > MONO_TABLE_LAST) {
 			g_warning("bits in valid must be zero above 0x37 (II - 23.1.6)");
 		} else {
@@ -656,11 +750,15 @@ load_tables (MonoImage *image)
 		 */
 		/* 24 = guid + entry point */
 		int pos = 24;
+		if (end - image->heap_pdb.data < pos + 8)
+			return FALSE;
 		image->referenced_tables = read64 (image->heap_pdb.data + pos);
 		pos += 8;
 		image->referenced_table_rows = g_new0 (int, 64);
 		for (int i = 0; i < 64; ++i) {
 			if (image->referenced_tables & ((guint64)1 << i)) {
+				if (end - image->heap_pdb.data < pos + 4)
+					return FALSE;
 				image->referenced_table_rows [i] = read32 (image->heap_pdb.data + pos);
 				pos += 4;
 			}
@@ -668,6 +766,13 @@ load_tables (MonoImage *image)
 	}
 
 	mono_metadata_compute_table_bases (image);
+
+	for (table = 0; table <= MONO_TABLE_LAST; table++) {
+		MonoTableInfo *info = &image->tables [table];
+
+		if (info->rows && (guint64)info->rows * info->row_size > (guint64)(end - info->base))
+			return FALSE;
+	}
 	return TRUE;
 }
 
@@ -677,7 +782,7 @@ mono_image_load_metadata (MonoImage *image, MonoCLIImageInfo *iinfo)
 	if (!load_metadata_ptrs (image, iinfo))
 		return FALSE;
 
-	return load_tables (image);
+	return load_tables (image) && check_heaps (image);
 }
 
 void

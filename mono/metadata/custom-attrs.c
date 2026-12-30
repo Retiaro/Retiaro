@@ -2651,8 +2651,11 @@ init_weak_fields_inner (MonoImage *image, GHashTable *indexes)
 		tdef = &image->tables [MONO_TABLE_TYPEREF];
 		for (int i = 0; i < tdef->rows; ++i) {
 			guint32 string_offset = mono_metadata_decode_row_col (tdef, i, MONO_TYPEREF_NAME);
-			const char *name = mono_metadata_string_heap (image, string_offset);
-			if (!strcmp (name, "WeakAttribute")) {
+			/* This can be a row which nothing uses, with a wrong name */
+			ERROR_DECL (error);
+			const char *name = mono_metadata_string_heap_checked (image, string_offset, error);
+			mono_error_cleanup (error);
+			if (name && !strcmp (name, "WeakAttribute")) {
 				found = TRUE;
 				break;
 			}
