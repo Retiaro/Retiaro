@@ -1,2 +1,4 @@
 #include System.Core_test.dll.sources
 System.Security.Cryptography/CngTest.cs
+System.Diagnostics.Eventing/EventProviderTest.cs
+System.Diagnostics.Eventing.Reader/EventLogReaderTest.cs
