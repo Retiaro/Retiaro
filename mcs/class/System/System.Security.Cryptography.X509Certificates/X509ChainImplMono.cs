@@ -884,13 +884,27 @@ namespace System.Security.Cryptography.X509Certificates {
 			return X509ChainStatusFlags.NoError;
 		}
 
-		static MX.X509Crl CheckCrls (string subject, string ski, MX.X509Store store)
+		static IEnumerable GetCrls (X509Store store)
 		{
-			if (store == null)
-				return null;
+#if MX_WINCRYPTO
+			var crls = new ArrayList ();
+			IntPtr context = IntPtr.Zero;
+			while (store.IsOpen && (context = CAPI.CertEnumCRLsInStore (store.StoreHandle, context)) != IntPtr.Zero) {
+				try {
+					crls.Add (new MX.X509Crl (CAPI.GetEncodedCertificate (context)));
+				} catch (CryptographicException) {
+					// a CRL that cannot be read tells nothing
+				}
+			}
+			return crls;
+#else
+			return store.Store != null ? store.Store.Crls : new ArrayList ();
+#endif
+		}
 
-			var crls = store.Crls;
-			foreach (MX.X509Crl crl in crls) {
+		static MX.X509Crl CheckCrls (string subject, string ski, X509Store store)
+		{
+			foreach (MX.X509Crl crl in GetCrls (store)) {
 				if (crl.IssuerName == subject && (ski.Length == 0 || ski == GetAuthorityKeyIdentifier (crl)))
 					return crl;
 			}
@@ -903,21 +917,21 @@ namespace System.Security.Cryptography.X509Certificates {
 			string ski = GetSubjectKeyIdentifier (caCertificate);
 
 			// consider that the LocalMachine directories could not exists... and cannot be created by the user
-			MX.X509Crl result = CheckCrls (subject, ski, LMCAStore.Store);
+			MX.X509Crl result = CheckCrls (subject, ski, LMCAStore);
 			if (result != null)
 				return result;
 			if (location == StoreLocation.CurrentUser) {
-				result = CheckCrls (subject, ski, UserCAStore.Store);
+				result = CheckCrls (subject, ski, UserCAStore);
 				if (result != null)
 					return result;
 			}
 
 			// consider that the LocalMachine directories could not exists... and cannot be created by the user
-			result = CheckCrls (subject, ski, LMRootStore.Store);
+			result = CheckCrls (subject, ski, LMRootStore);
 			if (result != null)
 				return result;
 			if (location == StoreLocation.CurrentUser) {
-				result = CheckCrls (subject, ski, UserRootStore.Store);
+				result = CheckCrls (subject, ski, UserRootStore);
 				if (result != null)
 					return result;
 			}

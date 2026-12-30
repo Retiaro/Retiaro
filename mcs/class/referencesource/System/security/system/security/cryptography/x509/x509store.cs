@@ -15,6 +15,7 @@ namespace System.Security.Cryptography.X509Certificates {
     using System.Security.Cryptography;
     using System.Security.Permissions;
 
+#if !MONO
     public enum StoreLocation {
         CurrentUser     = 0x01,
         LocalMachine    = 0x02
@@ -40,6 +41,7 @@ namespace System.Security.Cryptography.X509Certificates {
         TrustedPeople,          // trusted people (used in EFS).
         TrustedPublisher,       // trusted publishers (used in Authenticode).
     }
+#endif
 
     public sealed class X509Store : IDisposable{
         private string m_storeName;
@@ -106,6 +108,20 @@ namespace System.Security.Cryptography.X509Certificates {
             m_storeName = storeName;
             m_location = storeLocation;
         }
+
+#if MONO
+        public X509Store (StoreName storeName, StoreLocation storeLocation, OpenFlags flags) : this (storeName, storeLocation) {
+            Open(flags);
+        }
+
+        public X509Store (string storeName, StoreLocation storeLocation, OpenFlags flags) : this (storeName, storeLocation) {
+            Open(flags);
+        }
+
+        public bool IsOpen {
+            get { return m_safeCertStoreHandle != null && !m_safeCertStoreHandle.IsInvalid && !m_safeCertStoreHandle.IsClosed; }
+        }
+#endif
 
         // Package protected constructor for creating a chain from a HCERTSTORE
         [SecurityPermissionAttribute(SecurityAction.LinkDemand, Flags=SecurityPermissionFlag.UnmanagedCode)]
@@ -194,6 +210,12 @@ namespace System.Security.Cryptography.X509Certificates {
 
             if (m_safeCertStoreHandle == null || m_safeCertStoreHandle.IsInvalid || m_safeCertStoreHandle.IsClosed)
                 throw new CryptographicException(SR.GetString(SR.Cryptography_X509_StoreNotOpen));
+
+#if MONO
+            // The private key is still only in memory.
+            if (certificate.HasPrivateKey)
+                certificate.Impl.SavePrivateKey();
+#endif
 
             if (!CAPI.CertAddCertificateContextToStore(m_safeCertStoreHandle,
                                                        certificate.CertContext,

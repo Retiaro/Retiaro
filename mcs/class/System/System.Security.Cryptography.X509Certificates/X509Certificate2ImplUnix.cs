@@ -31,6 +31,7 @@ extern alias MonoSecurity;
 
 using System.Text;
 using System.Diagnostics;
+using System.Threading;
 using System.Collections;
 using System.Collections.Generic;
 using Internal.Cryptography;
@@ -50,6 +51,65 @@ namespace System.Security.Cryptography.X509Certificates
 		bool readCertData;
 		CertificateData certData;
 
+		protected X509Certificate2ImplUnix ()
+		{
+		}
+
+		protected X509Certificate2ImplUnix (X509Certificate2ImplUnix other)
+		{
+#if MX_WINCRYPTO
+			if (other.certContext != null)
+				certContext = CAPI.CertDuplicateCertificateContext (other.certContext.DangerousGetHandle ());
+#endif
+		}
+
+#if MX_WINCRYPTO
+		SafeCertContextHandle certContext;
+
+		protected X509Certificate2ImplUnix (SafeCertContextHandle context)
+		{
+			certContext = context;
+		}
+
+		// The certificate as crypt32 knows it.  It holds the properties of the certificate, and it is made
+		// when it is needed.
+		internal sealed override SafeCertContextHandle CertContext {
+			get {
+				if (certContext == null) {
+					var data = RawData;
+					var context = CAPI.CertCreateCertificateContext (CAPI.X509_ASN_ENCODING | CAPI.PKCS_7_ASN_ENCODING, data, data.Length);
+					if (context.IsInvalid)
+						throw CAPI.GetLastError ();
+					if (Interlocked.CompareExchange (ref certContext, context, null) != null)
+						context.Dispose ();
+				}
+				return certContext;
+			}
+		}
+
+		// Whether a private key is in a key container.
+		protected bool HasSavedPrivateKey => certContext != null && CAPI.HasProperty (certContext, CAPI.CERT_KEY_PROV_INFO_PROP_ID);
+
+		protected override void Dispose (bool disposing)
+		{
+			if (disposing) {
+				certContext?.Dispose ();
+				certContext = null;
+			}
+			base.Dispose (disposing);
+		}
+
+		public sealed override bool Archived {
+			get { return certContext != null && CAPI.HasProperty (certContext, CAPI.CERT_ARCHIVED_PROP_ID); }
+			set { CAPI.SetArchived (CertContext, value); }
+		}
+
+		public sealed override string FriendlyName {
+			get { return certContext != null ? CAPI.GetFriendlyName (certContext) : ""; }
+			set { CAPI.SetFriendlyName (CertContext, value); }
+		}
+#endif
+
 		void EnsureCertData ()
 		{
 			if (readCertData)
@@ -62,6 +122,7 @@ namespace System.Security.Cryptography.X509Certificates
 
 		protected abstract byte[] GetRawCertData ();
 
+#if !MX_WINCRYPTO
 		public sealed override bool Archived {
 			get {
 				return false;
@@ -71,6 +132,7 @@ namespace System.Security.Cryptography.X509Certificates
 					SR.Format (SR.Cryptography_Unix_X509_PropertyNotSettable, nameof (Archived)));
 			}
 		}
+#endif
 
 		public sealed override string KeyAlgorithm {
 			get {
@@ -107,6 +169,7 @@ namespace System.Security.Cryptography.X509Certificates
 			}
 		}
 
+#if !MX_WINCRYPTO
 		public sealed override string FriendlyName {
 			get { return ""; }
 			set {
@@ -114,6 +177,7 @@ namespace System.Security.Cryptography.X509Certificates
 					SR.Format (SR.Cryptography_Unix_X509_PropertyNotSettable, nameof (FriendlyName)));
 			}
 		}
+#endif
 
 		public sealed override int Version {
 			get {

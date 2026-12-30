@@ -71,6 +71,7 @@ namespace Mono.Btls
 		}
 
 		X509CertificateImplBtls (X509CertificateImplBtls other)
+			: base (other)
 		{
 			keyStorageFlags = other.keyStorageFlags;
 			x509 = other.x509 != null ? other.x509.Copy () : null;
@@ -83,6 +84,14 @@ namespace Mono.Btls
 		{
 			x509 = MonoBtlsX509.LoadFromData (data, format);
 		}
+
+#if MX_WINCRYPTO
+		internal X509CertificateImplBtls (SafeCertContextHandle context)
+			: base (context)
+		{
+			x509 = MonoBtlsX509.LoadFromData (CAPI.GetEncodedCertificate (context.DangerousGetHandle ()), MonoBtlsX509Format.DER);
+		}
+#endif
 
 		internal X509CertificateImplBtls (byte[] data, SafePasswordHandle password, X509KeyStorageFlags keyStorageFlags)
 		{
@@ -110,7 +119,11 @@ namespace Mono.Btls
 		}
 
 		public override IntPtr Handle {
+#if MX_WINCRYPTO
+			get { return CertContext.DangerousGetHandle (); }
+#else
 			get { return x509.Handle.DangerousGetHandle (); }
+#endif
 		}
 
 		public override IntPtr GetNativeAppleCertificate ()
@@ -128,9 +141,45 @@ namespace Mono.Btls
 		internal MonoBtlsKey NativePrivateKey {
 			get {
 				ThrowIfContextInvalid ();
+#if MX_WINCRYPTO
+				if (nativePrivateKey == null && HasSavedPrivateKey) {
+					var blob = CAPI.ExportPrivateKey (CertContext);
+					try {
+						using (var rsa = new RSACryptoServiceProvider ()) {
+							rsa.PersistKeyInCsp = false;
+							rsa.ImportCspBlob (blob);
+							nativePrivateKey = MonoBtlsKey.CreateFromRSAPrivateKey (rsa);
+						}
+					} finally {
+						Array.Clear (blob, 0, blob.Length);
+					}
+				}
+#endif
 				return nativePrivateKey;
 			}
 		}
+
+#if MX_WINCRYPTO
+		internal override void SavePrivateKey ()
+		{
+			if (nativePrivateKey == null || HasSavedPrivateKey || (keyStorageFlags & X509KeyStorageFlags.PersistKeySet) == 0)
+				return;
+			if (!nativePrivateKey.IsRsa)
+				throw new PlatformNotSupportedException ("Only an RSA private key can be saved in a key container.");
+
+			using (var key = GetRSAPrivateKey ())
+			using (var rsa = new RSACryptoServiceProvider ()) {
+				rsa.PersistKeyInCsp = false;
+				rsa.ImportParameters (key.ExportParameters (true));
+				var blob = rsa.ExportCspBlob (true);
+				try {
+					CAPI.SavePrivateKey (CertContext, blob, keyStorageFlags);
+				} finally {
+					Array.Clear (blob, 0, blob.Length);
+				}
+			}
+		}
+#endif
 
 		public override X509CertificateImpl Clone ()
 		{
@@ -166,13 +215,18 @@ namespace Mono.Btls
 				x509.Dispose ();
 				x509 = null;
 			}
+			base.Dispose (disposing);
 		}
 
 #region X509Certificate2Impl
 
 		internal override X509Certificate2Impl FallbackImpl => throw new InvalidOperationException ();
 
+#if MX_WINCRYPTO
+		public override bool HasPrivateKey => nativePrivateKey != null || HasSavedPrivateKey;
+#else
 		public override bool HasPrivateKey => nativePrivateKey != null;
+#endif
 
 		public override AsymmetricAlgorithm PrivateKey {
 			get { return GetRSAPrivateKey (); }
@@ -327,6 +381,7 @@ namespace Mono.Btls
 			}
 			publicKey = null;
 			intermediateCerts = null;
+			base.Reset ();
 		}
 
 #endregion

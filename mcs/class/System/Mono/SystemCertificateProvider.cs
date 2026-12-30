@@ -148,6 +148,11 @@ namespace Mono
 			return X509Pal.ImportFallback (data, password, keyStorageFlags);
 		}
 
+		X509CertificateImpl ISystemCertificateProvider.Import (IntPtr handle)
+		{
+			return X509Pal.Import (handle);
+		}
+
 		X509CertificateImpl ISystemCertificateProvider.Import (X509Certificate cert, CertificateImportFlags importFlags)
 		{
 			return Import (cert, importFlags);

@@ -65,13 +65,75 @@ namespace MonoTests.System.Security.Cryptography.X509Certificates {
 			xs.Close ();
 		}
 
+		static bool IsWindows {
+			get { return Environment.OSVersion.Platform == PlatformID.Win32NT; }
+		}
+
+		// Another X509Store object must see the change.
+		static int CountInStore (string name, X509Certificate2 certificate)
+		{
+			X509Store xs = new X509Store (name);
+			xs.Open (OpenFlags.ReadOnly);
+			try {
+				return xs.Certificates.Find (X509FindType.FindByThumbprint, certificate.Thumbprint, false).Count;
+			} finally {
+				xs.Close ();
+			}
+		}
+
+		[Test]
+		public void AddAndRemove_OtherStoreObject ()
+		{
+			X509Store xs = new X509Store (ReadWriteStore);
+			xs.Open (OpenFlags.ReadWrite);
+			xs.Add (cert2);
+			Assert.AreEqual (1, CountInStore (ReadWriteStore, cert2), "added");
+			xs.Remove (cert2);
+			Assert.AreEqual (0, CountInStore (ReadWriteStore, cert2), "removed");
+			xs.Close ();
+		}
+
+		[Test]
+		public void Remove_ReadOnly_KeepsCertificate ()
+		{
+			X509Store xs = new X509Store (ReadWriteStore);
+			xs.Open (OpenFlags.ReadWrite);
+			xs.Add (cert2);
+			xs.Close ();
+			xs.Open (OpenFlags.ReadOnly);
+			Assert.Throws<CryptographicException> (() => xs.Remove (cert2));
+			xs.Close ();
+			Assert.AreEqual (1, CountInStore (ReadWriteStore, cert2));
+		}
+
+		[Test]
+		public void Handles ()
+		{
+			if (!IsWindows)
+				Assert.Ignore ("Only Windows has handles.");
+
+			X509Store xs = new X509Store (ReadWriteStore);
+			xs.Open (OpenFlags.ReadWrite);
+			xs.Add (cert2);
+			X509Store same = new X509Store (xs.StoreHandle);
+			Assert.AreEqual (1, same.Certificates.Count, "Count");
+			Assert.AreEqual (cert2, new X509Certificate2 (cert2.Handle), "certificate");
+
+			xs.Certificates [0].FriendlyName = "Friendly";
+			Assert.AreEqual ("Friendly", same.Certificates [0].FriendlyName, "FriendlyName");
+			same.Close ();
+			xs.Close ();
+		}
+
 		private void CheckDefaults (X509Store xs)
 		{
 			Assert.AreEqual (StoreLocation.CurrentUser, xs.Location, "Location");
 			Assert.AreEqual ("MY", xs.Name, "Name");
 			Assert.IsNotNull (xs.Certificates, "Certificates");
-			// always IntPtr.Zero for Mono, IntPtr.Zero before being opened on Windows
-			Assert.AreEqual (IntPtr.Zero, xs.StoreHandle, "StoreHandle");
+			if (IsWindows)
+				Assert.Throws<CryptographicException> (() => GC.KeepAlive (xs.StoreHandle), "StoreHandle");
+			else
+				Assert.AreEqual (IntPtr.Zero, xs.StoreHandle, "StoreHandle");
 		}
 
 		[Test]

@@ -52,6 +52,17 @@ namespace Mono
 
 		public abstract X509Certificate2Impl Import (X509Certificate cert);
 
+		// The certificate that a native certificate context describes.
+		public virtual X509Certificate2Impl Import (IntPtr handle)
+		{
+#if MX_WINCRYPTO
+			return Import (CAPI.GetEncodedCertificate (handle), null, X509KeyStorageFlags.DefaultKeySet) ??
+				ImportFallback (CAPI.GetEncodedCertificate (handle));
+#else
+			throw new PlatformNotSupportedException ("Initializing `X509Certificate` from native handle is not supported.");
+#endif
+		}
+
 		// Every certificate of a file, in the order of .NET Framework.
 		public virtual X509Certificate2Impl[] ImportCollection (
 			byte[] data, SafePasswordHandle password, X509KeyStorageFlags keyStorageFlags)

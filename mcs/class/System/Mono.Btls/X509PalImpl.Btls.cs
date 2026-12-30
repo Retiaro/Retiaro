@@ -81,6 +81,15 @@ namespace Mono.Btls
 			return X509CertificateImplBtls.ImportCollection (data, password, keyStorageFlags);
 		}
 
+#if MX_WINCRYPTO
+		public override X509Certificate2Impl Import (IntPtr handle)
+		{
+			var context = CAPI.CertDuplicateCertificateContext (handle);
+			if (context.IsInvalid)
+				throw CAPI.GetLastError ();
+			return new X509CertificateImplBtls (context);
+		}
+#endif
 	}
 }
 #endif

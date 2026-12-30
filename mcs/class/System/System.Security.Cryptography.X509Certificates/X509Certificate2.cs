@@ -160,6 +160,12 @@ namespace System.Security.Cryptography.X509Certificates
 			throw new PlatformNotSupportedException ();
 		}
 
+#if MX_WINCRYPTO
+		internal SafeCertContextHandle CertContext {
+			get { return IsValid ? Impl.CertContext : SafeCertContextHandle.InvalidHandle; }
+		}
+#endif
+
 		public bool Archived {
 			get {
 				ThrowIfInvalid ();

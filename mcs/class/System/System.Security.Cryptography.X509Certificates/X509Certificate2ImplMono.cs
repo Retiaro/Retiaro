@@ -83,6 +83,7 @@ namespace System.Security.Cryptography.X509Certificates
 		}
 
 		X509Certificate2ImplMono (X509Certificate2ImplMono other)
+			: base (other)
 		{
 			_cert = other._cert;
 			if (other.intermediateCerts != null)

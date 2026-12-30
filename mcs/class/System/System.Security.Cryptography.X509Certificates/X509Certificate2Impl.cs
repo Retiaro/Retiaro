@@ -96,5 +96,16 @@ namespace System.Security.Cryptography.X509Certificates
 		}
 
 		public abstract void Reset ();
+
+#if MX_WINCRYPTO
+		internal abstract SafeCertContextHandle CertContext {
+			get;
+		}
+
+		// Puts the private key in a key container, if the user asked for it, so that a certificate store can keep it.
+		internal virtual void SavePrivateKey ()
+		{
+		}
+#endif
 	}
 }

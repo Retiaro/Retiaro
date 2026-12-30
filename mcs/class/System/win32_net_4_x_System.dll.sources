@@ -2,6 +2,8 @@
 #include corefx.windows.sources
 
 Mono.Btls/MonoBtlsX509LookupWinCrypto.cs
+System.Security.Cryptography.X509Certificates/CertNative.cs
+../referencesource/System/security/system/security/cryptography/x509/x509store.cs
 
 System.Net.NetworkInformation/Win32UnixFactoryPal.cs
 

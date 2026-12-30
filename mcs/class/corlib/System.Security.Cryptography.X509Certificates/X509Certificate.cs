@@ -132,7 +132,10 @@ namespace System.Security.Cryptography.X509Certificates
 
 		public X509Certificate (IntPtr handle)
 		{
-			throw new PlatformNotSupportedException ("Initializing `X509Certificate` from native handle is not supported.");
+			if (handle == IntPtr.Zero)
+				throw new ArgumentException (SR.Arg_InvalidHandle, nameof (handle));
+
+			impl = X509Helper.Import (handle);
 		}
 
 		internal X509Certificate (X509CertificateImpl impl)

@@ -21,3 +21,4 @@ System.IO.Ports/WinSerialStream.cs
 ../../../external/corefx/src/Common/src/System/Net/Security/CertificateHelper.Unix.cs
 System.Net.NetworkInformation/NetworkChange.cs
 System.Net.Security/NegotiateStream.cs
+System.Security.Cryptography.X509Certificates/X509Store.cs
