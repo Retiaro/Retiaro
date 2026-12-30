@@ -654,7 +654,6 @@ namespace System.Web.UI {
 
 		public override void WriteLine ()
 		{
-			OutputTabs ();
 			b.WriteLine ();
 			newline = true;
 		}
@@ -941,7 +940,7 @@ namespace System.Web.UI {
 			new HtmlTag (HtmlTextWriterTag.A,          "a",                 TagType.Inline),
 			new HtmlTag (HtmlTextWriterTag.Acronym,    "acronym",           TagType.Inline),
 			new HtmlTag (HtmlTextWriterTag.Address,    "address",           TagType.Block),
-			new HtmlTag (HtmlTextWriterTag.Area,       "area",              TagType.Block),
+			new HtmlTag (HtmlTextWriterTag.Area,       "area",              TagType.SelfClosing),
 			new HtmlTag (HtmlTextWriterTag.B,          "b",                 TagType.Inline),
 			new HtmlTag (HtmlTextWriterTag.Base,       "base",              TagType.SelfClosing),
 			new HtmlTag (HtmlTextWriterTag.Basefont,   "basefont",          TagType.SelfClosing),

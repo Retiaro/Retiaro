@@ -607,6 +607,26 @@ namespace MonoTests.System.Web.UI {
 		}
 		
 		[Test]
+		public void EmptyLineHasNoTabs ()
+		{
+			w.Indent = 2;
+			w.WriteLine ();
+			w.WriteLine ("a");
+			w.WriteLine ();
+			w.Write ("b");
+			Assert.AreEqual ("\n\t\ta\n\n\t\tb", sw.ToString ().Replace ("\r\n", "\n"));
+		}
+
+		[Test]
+		public void AreaClosesItself ()
+		{
+			w.AddAttribute ("shape", "rect");
+			w.RenderBeginTag (HtmlTextWriterTag.Area);
+			w.RenderEndTag ();
+			Assert.AreEqual ("<area shape=\"rect\" />", sw.ToString ());
+		}
+
+		[Test]
 		public void TestOnAttributeRender() {
 			MyHttpTextWriter myw = new MyHttpTextWriter (sw);
 			
