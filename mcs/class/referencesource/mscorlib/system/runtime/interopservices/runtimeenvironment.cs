@@ -119,7 +119,7 @@ namespace System.Runtime.InteropServices {
 #if MONO
         static String GetRuntimeDirectoryImpl()
         {
-            return Path.GetDirectoryName (typeof (object).Assembly.Location);
+            return Path.GetDirectoryName (typeof (object).Assembly.Location) + Path.DirectorySeparatorChar;
         }
 #else
         [System.Security.SecurityCritical]  // auto-generated

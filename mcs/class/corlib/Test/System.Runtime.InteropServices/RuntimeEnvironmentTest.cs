@@ -75,6 +75,7 @@ namespace MonoTests.System.Runtime.InteropServices {
 			string dirname = RuntimeEnvironment.GetRuntimeDirectory ();
 			Assert.IsNotNull (dirname, "GetRuntimeDirectory");
 			Assert.IsTrue (dirname.Length == 0 || Directory.Exists (dirname), "Exists");
+			Assert.IsTrue (dirname.Length == 0 || dirname [dirname.Length - 1] == Path.DirectorySeparatorChar, "Ends with a separator");
 		}
 
 		[Test]
