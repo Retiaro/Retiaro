@@ -35,6 +35,7 @@ namespace System.Net.Security
 
         private int _nestedAuth;
 
+        private const int SEC_E_LOGON_DENIED = unchecked((int)0x8009030C);
         internal const int ERROR_TRUST_FAILURE = 1790;   // Used to serialize protectionLevel or impersonationLevel mismatch error to the remote side.
         internal const int MaxReadFrameSize = 64 * 1024;
         internal const int MaxWriteDataSize = 63 * 1024; // 1k for the framing and trailer that is always less as per SSPI.
@@ -780,7 +781,8 @@ namespace System.Net.Security
             if (IsError(statusCode))
             {
                 e = NegotiateStreamPal.CreateExceptionFromError(statusCode);
-                uint error = (uint)e.HResult;
+                Win32Exception win32Exception = e as Win32Exception;
+                uint error = (uint)(win32Exception != null ? win32Exception.NativeErrorCode : e.HResult);
 
                 message = new byte[sizeof(long)];
                 for (int i = message.Length - 1; i >= 0; --i)
@@ -820,7 +822,7 @@ namespace System.Net.Security
         {
             Win32Exception e = new Win32Exception((int)error);
 
-            if (e.NativeErrorCode == (int)SecurityStatusPalErrorCode.LogonDenied)
+            if (IsLogonDeniedException(e))
             {
                 throw new InvalidCredentialException(SR.net_auth_bad_client_creds, e);
             }
@@ -837,7 +839,9 @@ namespace System.Net.Security
         {
             Win32Exception win32exception = exception as Win32Exception;
 
-            return (win32exception != null) && (win32exception.NativeErrorCode == (int)SecurityStatusPalErrorCode.LogonDenied);
+            return (win32exception != null) &&
+                (win32exception.NativeErrorCode == (int)SecurityStatusPalErrorCode.LogonDenied ||
+                win32exception.NativeErrorCode == SEC_E_LOGON_DENIED);
         }
     }
 }

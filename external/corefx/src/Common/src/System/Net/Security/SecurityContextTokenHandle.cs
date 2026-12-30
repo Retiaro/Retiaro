@@ -8,15 +8,21 @@ using System.Threading;
 
 namespace System.Net.Security
 {
-#if DEBUG
+#if DEBUG && !MONO
     internal sealed class SecurityContextTokenHandle : DebugCriticalHandleZeroOrMinusOneIsInvalid
     {
 #else
-    internal sealed class SecurityContextTokenHandle : CriticalHandleZeroOrMinusOneIsInvalid
+    // Mono cannot marshal a CriticalHandle.
+    internal sealed class SecurityContextTokenHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
 #endif
         private int _disposed;
 
+#if MONO
+        private SecurityContextTokenHandle() : base(true)
+        {
+        }
+#else
         private SecurityContextTokenHandle() : base()
         {
         }
@@ -25,6 +31,7 @@ namespace System.Net.Security
         {
             return handle;
         }
+#endif
 
         protected override bool ReleaseHandle()
         {
