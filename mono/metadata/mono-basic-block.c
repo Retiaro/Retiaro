@@ -611,7 +611,7 @@ mono_opcode_value_and_size (const unsigned char **ip, const unsigned char *end, 
 		if (ADDP_IS_GREATER_OR_OVF (p, 5, end))
 			return -1;
 		entries = read32 (p + 1);
-		if (entries >= (0xFFFFFFFFU / 4))
+		if (entries > (end - p - 5) / 4)
 			return -1;
 		size = 5 + 4 * entries;
 		break;

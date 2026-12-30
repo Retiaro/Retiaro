@@ -268,6 +268,11 @@ field_from_memberref (MonoImage *image, guint32 token, MonoClass **retklass,
 
 	error_init (error);
 
+	if (mono_metadata_table_bounds_check (image, MONO_TABLE_MEMBERREF, idx)) {
+		mono_error_set_bad_image (error, image, "Bad memberref token 0x%08x (out of bounds).", token);
+		return NULL;
+	}
+
 	mono_metadata_decode_row (&tables [MONO_TABLE_MEMBERREF], idx-1, cols, MONO_MEMBERREF_SIZE);
 	nindex = cols [MONO_MEMBERREF_CLASS] >> MONO_MEMBERREF_PARENT_BITS;
 	class_index = cols [MONO_MEMBERREF_CLASS] & MONO_MEMBERREF_PARENT_MASK;
@@ -922,6 +927,11 @@ method_from_memberref (MonoImage *image, guint32 idx, MonoGenericContext *typesp
 
 	error_init (error);
 
+	if (mono_metadata_table_bounds_check (image, MONO_TABLE_MEMBERREF, idx)) {
+		mono_error_set_bad_image (error, image, "Bad memberref token 0x%08x (out of bounds).", MONO_TOKEN_MEMBER_REF | idx);
+		return NULL;
+	}
+
 	mono_metadata_decode_row (&tables [MONO_TABLE_MEMBERREF], idx-1, cols, MONO_MEMBERREF_SIZE);
 	nindex = cols [MONO_MEMBERREF_CLASS] >> MONO_MEMBERREF_PARENT_BITS;
 	class_index = cols [MONO_MEMBERREF_CLASS] & MONO_MEMBERREF_PARENT_MASK;
@@ -1046,6 +1056,11 @@ method_from_methodspec (MonoImage *image, MonoGenericContext *context, guint32 i
 	guint32 token, nindex, param_count;
 
 	error_init (error);
+
+	if (mono_metadata_table_bounds_check (image, MONO_TABLE_METHODSPEC, idx)) {
+		mono_error_set_bad_image (error, image, "Bad methodspec token 0x%08x (out of bounds).", MONO_TOKEN_METHOD_SPEC | idx);
+		return NULL;
+	}
 
 	mono_metadata_decode_row (&tables [MONO_TABLE_METHODSPEC], idx - 1, cols, MONO_METHODSPEC_SIZE);
 	token = cols [MONO_METHODSPEC_METHOD];

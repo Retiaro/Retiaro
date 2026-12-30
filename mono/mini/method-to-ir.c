@@ -472,9 +472,9 @@ mini_set_inline_failure (MonoCompile *cfg, const char *msg)
 } while (0)
 
 #define GET_BBLOCK(cfg,tblock,ip) do {	\
+		if ((ip) >= end || (ip) < header->code) UNVERIFIED; \
 		(tblock) = cfg->cil_offset_to_bb [(ip) - cfg->cil_start]; \
 		if (!(tblock)) {	\
-			if ((ip) >= end || (ip) < header->code) UNVERIFIED; \
 			NEW_BBLOCK (cfg, (tblock)); \
 			(tblock)->cil_code = (ip);	\
 			ADD_BBLOCK (cfg, (tblock));	\
@@ -4824,81 +4824,47 @@ ip_in_bb (MonoCompile *cfg, MonoBasicBlock *bb, const guint8* ip)
 }
 
 static int
-get_basic_blocks (MonoCompile *cfg, MonoMethodHeader* header, guint real_offset, guchar *start, guchar *end, guchar **pos)
+get_basic_blocks (MonoCompile *cfg, MonoMethod *method, MonoMethodHeader* header, guint real_offset, guchar *start, guchar *end, guchar **pos)
 {
-	guchar *ip = start;
-	guchar *target;
-	int i;
-	guint cli_addr;
+	guchar *ip, *next_ip;
+	guint32 i, n;
 	MonoBasicBlock *bblock;
-	const MonoOpcode *opcode;
+	MonoOpcodeEnum op;
 
-	while (ip < end) {
-		cli_addr = ip - start;
-		i = mono_opcode_value ((const guint8 **)&ip, end);
-		if (i < 0)
+	for (ip = start; ip < end; ip = next_ip) {
+		const guchar *tmp_ip = ip;
+		const int size = mono_opcode_value_and_size (&tmp_ip, end, &op);
+
+		if (size < 1)
 			UNVERIFIED;
-		opcode = &mono_opcodes [i];
-		switch (opcode->argument) {
-		case MonoInlineNone:
-			ip++; 
-			break;
-		case MonoInlineString:
-		case MonoInlineType:
-		case MonoInlineField:
-		case MonoInlineMethod:
-		case MonoInlineTok:
-		case MonoInlineSig:
-		case MonoShortInlineR:
-		case MonoInlineI:
-			ip += 5;
-			break;
-		case MonoInlineVar:
-			ip += 3;
-			break;
-		case MonoShortInlineVar:
-		case MonoShortInlineI:
-			ip += 2;
-			break;
+		/* These are only for wrappers */
+		if (op >= MONO_CEE_MONO_ICALL && (method->wrapper_type == MONO_WRAPPER_NONE || method->wrapper_type == MONO_WRAPPER_DYNAMIC_METHOD))
+			UNVERIFIED;
+		next_ip = ip + size;
+
+		switch (mono_opcodes [op].argument) {
 		case MonoShortInlineBrTarget:
-			target = start + cli_addr + 2 + (signed char)ip [1];
-			GET_BBLOCK (cfg, bblock, target);
-			ip += 2;
-			if (ip < end)
-				GET_BBLOCK (cfg, bblock, ip);
+			GET_BBLOCK (cfg, bblock, next_ip + (signed char)next_ip [-1]);
+			if (next_ip < end)
+				GET_BBLOCK (cfg, bblock, next_ip);
 			break;
 		case MonoInlineBrTarget:
-			target = start + cli_addr + 5 + (gint32)read32 (ip + 1);
-			GET_BBLOCK (cfg, bblock, target);
-			ip += 5;
-			if (ip < end)
-				GET_BBLOCK (cfg, bblock, ip);
+			GET_BBLOCK (cfg, bblock, next_ip + (gint32)read32 (next_ip - 4));
+			if (next_ip < end)
+				GET_BBLOCK (cfg, bblock, next_ip);
 			break;
-		case MonoInlineSwitch: {
-			guint32 n = read32 (ip + 1);
-			guint32 j;
-			ip += 5;
-			cli_addr += 5 + 4 * n;
-			target = start + cli_addr;
-			GET_BBLOCK (cfg, bblock, target);
-			
-			for (j = 0; j < n; ++j) {
-				target = start + cli_addr + (gint32)read32 (ip);
-				GET_BBLOCK (cfg, bblock, target);
-				ip += 4;
-			}
-			break;
-		}
-		case MonoInlineR:
-		case MonoInlineI8:
-			ip += 9;
+		case MonoInlineSwitch:
+			GET_BBLOCK (cfg, bblock, next_ip);
+			n = read32 (ip + 1);
+			for (i = 0; i < n; ++i)
+				GET_BBLOCK (cfg, bblock, next_ip + (gint32)read32 (ip + 5 + i * 4));
 			break;
 		default:
-			g_assert_not_reached ();
+			break;
 		}
 
-		if (i == CEE_THROW) {
-			guchar *bb_start = ip - 1;
+		if (op == MONO_CEE_THROW) {
+			guchar *bb_start = ip;
 			
 			/* Find the start of the bblock containing the throw */
 			bblock = NULL;
@@ -5183,7 +5149,7 @@ initialize_array_data (MonoCompile *cfg, MonoMethod *method, gboolean aot, gucha
 }
 
 static void
-set_exception_type_from_invalid_il (MonoCompile *cfg, MonoMethod *method, guchar *ip)
+set_exception_type_from_invalid_il (MonoCompile *cfg, MonoMethod *method, guchar *ip, guchar *end)
 {
 	ERROR_DECL (error);
 	char *method_fname = mono_method_full_name (method, TRUE);
@@ -5195,6 +5161,8 @@ set_exception_type_from_invalid_il (MonoCompile *cfg, MonoMethod *method, guchar
 		mono_error_cleanup (error);
 	} else if (header->code_size == 0)
 		method_code = g_strdup ("method body is empty.");
+	else if (mono_opcode_size (ip, end) < 1)
+		method_code = g_strdup_printf ("IL_%04x: invalid instruction", (int)(ip - end + header->code_size));
 	else
 		method_code = mono_disasm_code_one (NULL, method, ip, NULL);
 	mono_cfg_set_exception_invalid_program (cfg, g_strdup_printf ("Invalid IL code in %s: %s\n", method_fname, method_code));
@@ -6580,7 +6548,7 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 	if (header->code_size == 0)
 		UNVERIFIED;
 
-	if (get_basic_blocks (cfg, header, cfg->real_offset, ip, end, &err_pos)) {
+	if (get_basic_blocks (cfg, method, header, cfg->real_offset, ip, end, &err_pos)) {
 		ip = err_pos;
 		UNVERIFIED;
 	}
@@ -8822,6 +8790,8 @@ calli_end:
 					EMIT_NEW_PCONST (cfg, iargs [0], str);
 				*sp = mono_emit_jit_icall (cfg, mono_string_new_wrapper_internal, iargs);
 			} else {
+				if (!image_is_dynamic (image) && mono_metadata_token_index (n) >= image->heap_us.size)
+					UNVERIFIED;
 				if (cfg->opt & MONO_OPT_SHARED) {
 					MonoInst *iargs [3];
 
@@ -11768,7 +11738,7 @@ mono_error_exit:
 
 	if (cfg->method == method)
 		cfg->invalid_il = TRUE;
-	set_exception_type_from_invalid_il (cfg, method, ip);
+	set_exception_type_from_invalid_il (cfg, method, ip, end);
 	goto cleanup;
 
  cleanup:

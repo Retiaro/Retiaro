@@ -64,12 +64,13 @@ mono_opcode_value (const mono_byte **ip, const mono_byte *end)
 		return MonoOpcodeEnum_Invalid;
 	if (*p == 0xfe) {
 		++p;
-		if (p >= end)
+		/* CEE_UNUSED70 is the last one before the opcodes which are only for wrappers */
+		if (p >= end || *p > MONO_CEE_UNUSED70 - MONO_PREFIX1_OFFSET)
 			return MonoOpcodeEnum_Invalid;
 		res = (MonoOpcodeEnum)(*p + MONO_PREFIX1_OFFSET);
 	} else if (*p == MONO_CUSTOM_PREFIX) {
 		++p;
-		if (p >= end)
+		if (p >= end || *p >= MONO_CEE_LAST - MONO_CUSTOM_PREFIX_OFFSET)
 			return MonoOpcodeEnum_Invalid;
 		res = (MonoOpcodeEnum)(*p + MONO_CUSTOM_PREFIX_OFFSET);
 	} else {
