@@ -1426,7 +1426,7 @@ type_from_stack_type (MonoInst *ins) {
 	case STACK_R4: return m_class_get_byval_arg (mono_defaults.single_class);
 	case STACK_R8: return m_class_get_byval_arg (mono_defaults.double_class);
 	case STACK_MP:
-		return m_class_get_this_arg (ins->klass);
+		return m_class_get_this_arg (ins->klass ? ins->klass : mono_defaults.object_class);
 	case STACK_OBJ: return mono_get_object_type ();
 	case STACK_VTYPE: return m_class_get_byval_arg (ins->klass);
 	default:
@@ -6886,6 +6886,7 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 		case MONO_CEE_LDNULL:
 			EMIT_NEW_PCONST (cfg, ins, NULL);
 			ins->type = STACK_OBJ;
+			ins->klass = mono_defaults.object_class;
 			*sp++ = ins;
 			break;
 		case MONO_CEE_LDC_I4_M1:

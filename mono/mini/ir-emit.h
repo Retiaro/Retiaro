@@ -154,6 +154,7 @@ alloc_dreg (MonoCompile *cfg, MonoStackType stack_type)
 		(dest)->opcode = (op);	\
         (dest)->flags = 0; \
         (dest)->type = 0; \
+        (dest)->klass = NULL; \
         (dest)->dreg = -1;  \
 	MONO_INST_NULLIFY_SREGS ((dest));		    \
         (dest)->cil_code = (cfg)->ip;  \
