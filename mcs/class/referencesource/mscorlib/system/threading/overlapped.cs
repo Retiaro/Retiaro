@@ -130,9 +130,13 @@ namespace System.Threading
                     ExecutionContext.Run(executionContext, _ccb, helper, true);
             }                    
 
+#if MONO
+                pOVERLAP = null;
+#else
                     //Quickly check the VM again, to see if a packet has arrived.
 
                 OverlappedData.CheckVMForIOPacket(out pOVERLAP, out errorCode, out numBytes);
+#endif
 
             } while (pOVERLAP != null);
 
@@ -181,6 +185,9 @@ namespace System.Threading
             m_overlapped = null;
             m_userObject = null;
             Contract.Assert(m_pinSelf.IsNull(), "OverlappedData has not been freed: m_pinSelf");
+#if MONO
+            Contract.Assert(m_pinnedObjects == null, "OverlappedData has not been freed: m_pinnedObjects");
+#endif
             m_pinSelf = (IntPtr)0;
             m_userObjectInternal = (IntPtr)0;
             Contract.Assert(m_AppDomainId == 0 || m_AppDomainId == AppDomain.CurrentDomain.Id, "OverlappedData is not in the current domain");
@@ -255,10 +262,95 @@ namespace System.Threading
         [ComVisible(false)]
         internal IntPtr UserHandle
         {
+#if MONO
+            get { return Native.EventHandle; }
+            set { Native.EventHandle = value; }
+#else
             get { return m_nativeOverlapped.EventHandle; }
             set { m_nativeOverlapped.EventHandle = value; }
+#endif
         }
         
+#if MONO
+        // The structure lives in native memory while it is packed. It is followed by
+        // a handle that keeps this object alive and finds it again.
+        struct PackedOverlapped
+        {
+            internal NativeOverlapped Native;
+            internal IntPtr Handle;
+        }
+
+        GCHandle[] m_pinnedObjects;
+
+        unsafe internal ref NativeOverlapped Native
+        {
+            get
+            {
+                if (m_pinSelf.IsNull())
+                    return ref m_nativeOverlapped;
+                return ref ((PackedOverlapped*)m_pinSelf)->Native;
+            }
+        }
+
+        unsafe private NativeOverlapped* AllocateNativeOverlapped()
+        {
+            PinUserObject();
+
+            PackedOverlapped* packed;
+            try {
+                packed = (PackedOverlapped*)Marshal.AllocHGlobal(sizeof(PackedOverlapped));
+            } catch {
+                UnpinUserObject();
+                throw;
+            }
+            packed->Native = m_nativeOverlapped;
+            packed->Handle = GCHandle.ToIntPtr(GCHandle.Alloc(this));
+            m_pinSelf = (IntPtr)packed;
+            return &packed->Native;
+        }
+
+        unsafe internal static void FreeNativeOverlapped(NativeOverlapped* nativeOverlappedPtr)
+        {
+            OverlappedData data = GetOverlappedFromNative(nativeOverlappedPtr);
+            GCHandle.FromIntPtr(((PackedOverlapped*)nativeOverlappedPtr)->Handle).Free();
+            data.UnpinUserObject();
+            data.m_pinSelf = IntPtr.Zero;
+            Marshal.FreeHGlobal((IntPtr)nativeOverlappedPtr);
+        }
+
+        unsafe internal static OverlappedData GetOverlappedFromNative(NativeOverlapped* nativeOverlappedPtr)
+        {
+            return (OverlappedData)GCHandle.FromIntPtr(((PackedOverlapped*)nativeOverlappedPtr)->Handle).Target;
+        }
+
+        void PinUserObject()
+        {
+            if (m_userObject == null)
+                return;
+
+            object[] objects = m_isArray == 1 ? (object[])m_userObject : new object[] { m_userObject };
+            m_pinnedObjects = new GCHandle[objects.Length];
+            try {
+                for (int i = 0; i < objects.Length; i++)
+                    m_pinnedObjects[i] = GCHandle.Alloc(objects[i], GCHandleType.Pinned);
+            } catch {
+                UnpinUserObject();
+                throw;
+            }
+        }
+
+        void UnpinUserObject()
+        {
+            if (m_pinnedObjects == null)
+                return;
+
+            foreach (GCHandle handle in m_pinnedObjects) {
+                if (handle.IsAllocated)
+                    handle.Free();
+            }
+            m_pinnedObjects = null;
+        }
+#else
         [System.Security.SecurityCritical]  // auto-generated
         [ResourceExposure(ResourceScope.AppDomain)]
         [MethodImplAttribute(MethodImplOptions.InternalCall)]
@@ -278,6 +370,7 @@ namespace System.Threading
         [ResourceExposure(ResourceScope.None)]
         [MethodImplAttribute(MethodImplOptions.InternalCall)]
         unsafe internal static extern void CheckVMForIOPacket(out NativeOverlapped* pOVERLAP, out uint errorCode, out uint numBytes);
+#endif
     }
 
     #endregion class OverlappedData
@@ -290,20 +383,30 @@ namespace System.Threading
     public class Overlapped
     {
         private OverlappedData m_overlappedData;
+#if !MONO
         private static PinnableBufferCache s_overlappedDataCache = new PinnableBufferCache("System.Threading.OverlappedData", ()=> new OverlappedData());
+#endif
    
 #if FEATURE_CORECLR
         [System.Security.SecuritySafeCritical]  // auto-generated
 #endif
         public Overlapped() 
         {
+#if MONO
+            m_overlappedData = new OverlappedData();
+#else
             m_overlappedData = (OverlappedData) s_overlappedDataCache.Allocate();
+#endif
             m_overlappedData.m_overlapped = this;
         }
 
         public Overlapped(int offsetLo, int offsetHi, IntPtr hEvent, IAsyncResult ar)
         {
+#if MONO
+            m_overlappedData = new OverlappedData();
+#else
             m_overlappedData = (OverlappedData) s_overlappedDataCache.Allocate();
+#endif
             m_overlappedData.m_overlapped = this;
             m_overlappedData.m_nativeOverlapped.OffsetLow = offsetLo;
             m_overlappedData.m_nativeOverlapped.OffsetHigh = offsetHi;
@@ -324,14 +427,24 @@ namespace System.Threading
 
         public int OffsetLow
         {
+#if MONO
+            get { return m_overlappedData.Native.OffsetLow; }
+            set { m_overlappedData.Native.OffsetLow = value; }
+#else
             get { return m_overlappedData.m_nativeOverlapped.OffsetLow; }
             set { m_overlappedData.m_nativeOverlapped.OffsetLow = value; }
+#endif
         }
 
         public int OffsetHigh
         {
+#if MONO
+            get { return m_overlappedData.Native.OffsetHigh; }
+            set { m_overlappedData.Native.OffsetHigh = value; }
+#else
             get { return m_overlappedData.m_nativeOverlapped.OffsetHigh; }
             set { m_overlappedData.m_nativeOverlapped.OffsetHigh = value; }
+#endif
         }
 
         [Obsolete("This property is not 64-bit compatible.  Use EventHandleIntPtr instead.  http://go.microsoft.com/fwlink/?linkid=14202")]
@@ -432,7 +545,9 @@ namespace System.Threading
             OverlappedData overlappedData = overlapped.m_overlappedData;
             overlapped.m_overlappedData = null;
             overlappedData.ReInitialize();
+#if !MONO
             s_overlappedDataCache.Free(overlappedData);
+#endif
         }
     
     }

@@ -1932,7 +1932,8 @@ namespace System.Threading
                 throw new NotSupportedException(Environment.GetResourceString("Arg_NotSupportedException"));
             Contract.EndContractBlock();
 #endif
-            throw new NotImplementedException("");
+            // There is no queue of native overlapped structures, the ordinary queue is used.
+            return UnsafeQueueUserWorkItem(state => _IOCompletionCallback.PerformIOCompletionCallback(0, 0, (NativeOverlapped*)(IntPtr)state), (IntPtr)overlapped);
         }
 
         [SecurityCritical]

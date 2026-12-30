@@ -842,8 +842,6 @@ System.Threading/LockQueue.cs
 System.Threading/Monitor.cs
 System.Threading/Mutex.cs
 System.Threading/NativeEventCalls.cs
-../../../external/corert/src/System.Private.CoreLib/shared/System/Threading/NativeOverlapped.cs
-System.Threading/Overlapped.cs
 System.Threading/ReaderWriterLock.cs
 System.Threading/RegisteredWaitHandle.cs
 System.Threading/Thread.cs
@@ -1561,6 +1559,7 @@ corefx/BinaryEnums.cs
 ../../../external/corefx/src/Common/src/CoreLib/System/Threading/EventResetMode.cs
 ../referencesource/mscorlib/system/threading/eventwaithandle.cs
 ../referencesource/mscorlib/system/threading/executioncontext.cs
+../referencesource/mscorlib/system/threading/overlapped.cs
 ../../../external/corefx/src/Common/src/CoreLib/System/Threading/LazyInitializer.cs
 ../../../external/corefx/src/Common/src/CoreLib/System/Threading/LockRecursionException.cs
 ../../../external/corefx/src/Common/src/CoreLib/System/Threading/ManualResetEvent.cs
