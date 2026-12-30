@@ -40,6 +40,7 @@ namespace System.Xml.Linq
     [XmlTypeConvertor ("ConvertForAssignment")]
 #endif
     [XmlSchemaProvider(null, IsAny = true)]
+    [System.ComponentModel.TypeDescriptionProvider(typeof(MS.Internal.Xml.Linq.ComponentModel.XTypeDescriptionProvider<XElement>))]
     public class XElement : XContainer, IXmlSerializable
     {
         /// <summary>

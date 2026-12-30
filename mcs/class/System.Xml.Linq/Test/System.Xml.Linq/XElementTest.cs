@@ -26,6 +26,7 @@
 
 using System;
 using System.Collections.Generic;
+using TypeDescriptor = System.ComponentModel.TypeDescriptor;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -2169,6 +2170,35 @@ namespace MonoTests.System.Xml.Linq
 			((IXmlSerializable)r).ReadXml (xr);
 
 			Assert.IsTrue (XNode.DeepEquals (p, r), "The XElements were not equal.\nParse() expected:\n{0}\n\nBut ReadXml() was:\n{1}\n", p, r);
+		}
+
+		static object GetItem (object container, string name)
+		{
+			return container.GetType ().GetProperty ("Item").GetValue (container, new object [] { name });
+		}
+
+		[Test]
+		public void BindingProperties ()
+		{
+			var root = XElement.Parse ("<r a='1'><i>x</i><i>y</i></r>");
+			var properties = TypeDescriptor.GetProperties (root);
+
+			object attribute = properties ["Attribute"].GetValue (root);
+			Assert.AreSame (root.Attribute ("a"), GetItem (attribute, "a"), "Attribute");
+			object element = properties ["Element"].GetValue (root);
+			Assert.AreSame (root.Element ("i"), GetItem (element, "i"), "Element");
+			var elements = (IEnumerable<XElement>) properties ["Elements"].GetValue (root);
+			Assert.AreEqual (2, elements.Count (), "Elements");
+			var descendants = (IEnumerable<XElement>) properties ["Descendants"].GetValue (root);
+			Assert.AreEqual (2, descendants.Count (), "Descendants");
+			Assert.AreEqual ("xy", properties ["Value"].GetValue (root), "Value");
+			Assert.AreEqual (root.ToString (SaveOptions.DisableFormatting), properties ["Xml"].GetValue (root), "Xml");
+			Assert.AreEqual ("1", TypeDescriptor.GetProperties (root.Attribute ("a")) ["Value"].GetValue (root.Attribute ("a")), "attribute value");
+
+			int changes = 0;
+			properties ["Value"].AddValueChanged (root, (sender, e) => changes++);
+			root.Element ("i").Value = "z";
+			Assert.IsTrue (changes > 0, "change");
 		}
 	}
 }
