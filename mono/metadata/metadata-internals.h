@@ -1026,6 +1026,9 @@ const char *   mono_meta_table_name              (int table);
 void           mono_metadata_compute_table_bases (MonoImage *meta);
 
 gboolean
+mono_metadata_is_valid_user_string (MonoImage *image, guint32 index);
+
+gboolean
 mono_metadata_interfaces_from_typedef_full  (MonoImage             *image,
 											 guint32                table_index,
 											 MonoClass           ***interfaces,

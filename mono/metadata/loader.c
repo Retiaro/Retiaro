@@ -268,7 +268,7 @@ field_from_memberref (MonoImage *image, guint32 token, MonoClass **retklass,
 
 	error_init (error);
 
-	if (mono_metadata_table_bounds_check (image, MONO_TABLE_MEMBERREF, idx)) {
+	if (!idx || mono_metadata_table_bounds_check (image, MONO_TABLE_MEMBERREF, idx)) {
 		mono_error_set_bad_image (error, image, "Bad memberref token 0x%08x (out of bounds).", token);
 		return NULL;
 	}
@@ -385,7 +385,13 @@ mono_field_from_token_checked (MonoImage *image, guint32 token, MonoClass **retk
 	if (mono_metadata_token_table (token) == MONO_TABLE_MEMBERREF) {
 		field = field_from_memberref (image, token, retklass, context, error);
 	} else {
-		type = mono_metadata_typedef_from_field (image, mono_metadata_token_index (token));
+		const guint32 idx = mono_metadata_token_index (token);
+
+		if (mono_metadata_token_table (token) != MONO_TABLE_FIELD || !idx || mono_metadata_table_bounds_check (image, MONO_TABLE_FIELD, idx)) {
+			mono_error_set_bad_image (error, image, "Invalid field token 0x%08x", token);
+			return NULL;
+		}
+		type = mono_metadata_typedef_from_field (image, idx);
 		if (!type) {
 			mono_error_set_bad_image (error, image, "Invalid field token 0x%08x", token);
 			return NULL;
@@ -927,7 +933,7 @@ method_from_memberref (MonoImage *image, guint32 idx, MonoGenericContext *typesp
 
 	error_init (error);
 
-	if (mono_metadata_table_bounds_check (image, MONO_TABLE_MEMBERREF, idx)) {
+	if (!idx || mono_metadata_table_bounds_check (image, MONO_TABLE_MEMBERREF, idx)) {
 		mono_error_set_bad_image (error, image, "Bad memberref token 0x%08x (out of bounds).", MONO_TOKEN_MEMBER_REF | idx);
 		return NULL;
 	}
@@ -939,6 +945,13 @@ method_from_memberref (MonoImage *image, guint32 idx, MonoGenericContext *typesp
 		mono_metadata_string_heap (m, cols [MONO_MEMBERREF_NAME]));*/
 
 	mname = mono_metadata_string_heap (image, cols [MONO_MEMBERREF_NAME]);
+
+	/* The cached signature of a field can't be used as the signature of a method */
+	mono_metadata_decode_blob_size (mono_metadata_blob_heap (image, cols [MONO_MEMBERREF_SIGNATURE]), &ptr);
+	if ((*ptr & 0x0f) == 0x06) {
+		mono_error_set_bad_image (error, image, "Memberref token 0x%08x is a field", MONO_TOKEN_MEMBER_REF | idx);
+		return NULL;
+	}
 
 	/*
 	 * Whether we actually used the `typespec_context' or not.
@@ -1057,7 +1070,7 @@ method_from_methodspec (MonoImage *image, MonoGenericContext *context, guint32 i
 
 	error_init (error);
 
-	if (mono_metadata_table_bounds_check (image, MONO_TABLE_METHODSPEC, idx)) {
+	if (!idx || mono_metadata_table_bounds_check (image, MONO_TABLE_METHODSPEC, idx)) {
 		mono_error_set_bad_image (error, image, "Bad methodspec token 0x%08x (out of bounds).", MONO_TOKEN_METHOD_SPEC | idx);
 		return NULL;
 	}
@@ -1155,7 +1168,7 @@ mono_get_method_from_token (MonoImage *image, guint32 token, MonoClass *klass,
 
 	if (used_context) *used_context = FALSE;
 
-	if (mono_metadata_table_bounds_check (image, MONO_TABLE_METHOD, idx)) {
+	if (!idx || mono_metadata_table_bounds_check (image, MONO_TABLE_METHOD, idx)) {
 		mono_error_set_bad_image (error, image, "Bad method token 0x%08x (out of bounds).", token);
 		return NULL;
 	}

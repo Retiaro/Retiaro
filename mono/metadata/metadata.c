@@ -1204,6 +1204,26 @@ mono_metadata_string_heap_checked (MonoImage *meta, guint32 index, MonoError *er
 }
 
 /**
+ * mono_metadata_is_valid_user_string:
+ * \param image metadata context
+ * \param index index into the user string heap
+ * \returns whether the heap contains the whole string at \p index.
+ */
+gboolean
+mono_metadata_is_valid_user_string (MonoImage *image, guint32 index)
+{
+	const MonoStreamHeader *heap = &image->heap_us;
+	const char *ptr = heap->data + index;
+	guint32 left, header;
+
+	if (index >= heap->size)
+		return FALSE;
+	left = heap->size - index;
+	header = !(*ptr & 0x80) ? 1 : !(*ptr & 0x40) ? 2 : 4;
+	return left >= header && mono_metadata_decode_blob_size (ptr, NULL) <= left - header;
+}
+
+/**
  * mono_metadata_user_string:
  * \param meta metadata context
  * \param index index into the user string heap.
@@ -2364,8 +2384,11 @@ mono_metadata_parse_signature_checked (MonoImage *image, guint32 token, MonoErro
 		return (MonoMethodSignature *)mono_lookup_dynamic_token (image, token, NULL, error);
 	}
 
-	g_assert (mono_metadata_token_table(token) == MONO_TABLE_STANDALONESIG);
-		
+	if (mono_metadata_token_table (token) != MONO_TABLE_STANDALONESIG || !idx || mono_metadata_table_bounds_check (image, MONO_TABLE_STANDALONESIG, idx)) {
+		mono_error_set_bad_image (error, image, "Invalid signature token 0x%08x", token);
+		return NULL;
+	}
+
 	sig = mono_metadata_decode_row_col (&tables [MONO_TABLE_STANDALONESIG], idx - 1, 0);
 
 	ptr = mono_metadata_blob_heap (image, sig);
@@ -2612,6 +2635,12 @@ mono_metadata_parse_method_signature_full (MonoImage *m, MonoGenericContainer *c
 	if (gen_param_count)
 		gen_param_count = mono_metadata_decode_value (ptr, &ptr);
 	param_count = mono_metadata_decode_value (ptr, &ptr);
+
+	/* Each parameter takes at least a byte */
+	if (ptr >= m->heap_blob.data && ptr <= m->heap_blob.data + m->heap_blob.size && param_count > m->heap_blob.data + m->heap_blob.size - ptr) {
+		mono_error_set_bad_image (error, m, "Signature with too many parameters");
+		return NULL;
+	}
 
 	if (def)
 		pattrs = mono_metadata_get_param_attrs (m, def, param_count + 1); /*Must be + 1 since signature's param count doesn't account for the return value */
@@ -4547,7 +4576,7 @@ hex_dump (const char *buffer, int base, int count)
  * @ptr: Points to the beginning of the Section Data (25.3)
  */
 static MonoExceptionClause*
-parse_section_data (MonoImage *m, int *num_clauses, const unsigned char *ptr, MonoError *error)
+parse_section_data (MonoImage *m, int *num_clauses, const unsigned char *ptr, const unsigned char *end, MonoError *error)
 {
 	unsigned char sect_data_flags;
 	int is_fat;
@@ -4559,6 +4588,8 @@ parse_section_data (MonoImage *m, int *num_clauses, const unsigned char *ptr, Mo
 	while (1) {
 		/* align on 32-bit boundary */
 		ptr = dword_align (ptr); 
+		if (end - ptr < 4)
+			goto invalid;
 		sect_data_flags = *ptr;
 		ptr++;
 		
@@ -4575,6 +4606,9 @@ parse_section_data (MonoImage *m, int *num_clauses, const unsigned char *ptr, Mo
 			const unsigned char *p = dword_align (ptr);
 			int i;
 			*num_clauses = is_fat ? sect_data_len / 24: sect_data_len / 12;
+			if (p > end || *num_clauses * (is_fat ? 24 : 12) > end - p)
+				goto invalid;
+			g_free (clauses);
 			/* we could just store a pointer if we don't need to byteswap */
 			clauses = (MonoExceptionClause *)g_malloc0 (sizeof (MonoExceptionClause) * (*num_clauses));
 			for (i = 0; i < *num_clauses; ++i) {
@@ -4615,11 +4649,17 @@ parse_section_data (MonoImage *m, int *num_clauses, const unsigned char *ptr, Mo
 			}
 
 		}
-		if (sect_data_flags & METHOD_HEADER_SECTION_MORE_SECTS)
-			ptr += sect_data_len - 4; /* LAMESPEC: it seems the size includes the header */
-		else
+		if (!(sect_data_flags & METHOD_HEADER_SECTION_MORE_SECTS))
 			return clauses;
+		if (sect_data_len < 4 || sect_data_len - 4 > end - ptr)
+			goto invalid;
+		ptr += sect_data_len - 4; /* LAMESPEC: it seems the size includes the header */
 	}
+
+invalid:
+	g_free (clauses);
+	mono_error_set_bad_image (error, m, "Invalid section after a method body");
+	return NULL;
 }
 
 /*
@@ -4738,6 +4778,7 @@ mono_metadata_parse_mh_full (MonoImage *m, MonoGenericContainer *container, cons
 	int num_clauses = 0;
 	MonoTableInfo *t = &m->tables [MONO_TABLE_STANDALONESIG];
 	guint32 cols [MONO_STAND_ALONE_SIGNATURE_SIZE];
+	const char *end = m->raw_data + m->raw_data_len;
 
 	error_init (error);
 
@@ -4745,6 +4786,10 @@ mono_metadata_parse_mh_full (MonoImage *m, MonoGenericContainer *container, cons
 		mono_error_set_bad_image (error, m, "Method header with null pointer");
 		return NULL;
 	}
+
+	/* The caller might have another copy of the method body, whose size is not known */
+	if (!m->raw_data || ptr < m->raw_data || ptr >= end)
+		end = ptr + MIN ((gsize)G_MAXINT32, ~(gsize)0 - (gsize)ptr);
 
 	switch (format) {
 	case METHOD_HEADER_TINY_FORMAT:
@@ -4755,8 +4800,17 @@ mono_metadata_parse_mh_full (MonoImage *m, MonoGenericContainer *container, cons
 		local_var_sig_tok = 0;
 		mh->code_size = flags >> 2;
 		mh->code = (unsigned char*)ptr;
+		if (mh->code_size > end - ptr) {
+			g_free (mh);
+			mono_error_set_bad_image (error, m, "The method body is out of the file");
+			return NULL;
+		}
 		return mh;
 	case METHOD_HEADER_FAT_FORMAT:
+		if (end - ptr < 12) {
+			mono_error_set_bad_image (error, m, "The method body is out of the file");
+			return NULL;
+		}
 		fat_flags = read16 (ptr);
 		ptr += 2;
 		max_stack = read16 (ptr);
@@ -4773,6 +4827,12 @@ mono_metadata_parse_mh_full (MonoImage *m, MonoGenericContainer *container, cons
 
 		code = (unsigned char*)ptr;
 
+		/* The JIT allocates a few tables with one entry for each byte */
+		if (code_size > end - ptr || code_size > 0x7ffffff) {
+			mono_error_set_bad_image (error, m, "The method body is out of the file");
+			return NULL;
+		}
+
 		if (!(fat_flags & METHOD_HEADER_MORE_SECTS))
 			break;
 
@@ -4787,18 +4847,18 @@ mono_metadata_parse_mh_full (MonoImage *m, MonoGenericContainer *container, cons
 	}
 
 	if (local_var_sig_tok) {
-		int idx = mono_metadata_token_index (local_var_sig_tok) - 1;
-		if (mono_metadata_table_bounds_check (m, MONO_TABLE_STANDALONESIG, idx)) {
-			mono_error_set_bad_image (error, m, "Invalid method header local vars signature token 0x%08x", idx);
+		int idx = mono_metadata_token_index (local_var_sig_tok);
+		if (!idx || mono_metadata_table_bounds_check (m, MONO_TABLE_STANDALONESIG, idx)) {
+			mono_error_set_bad_image (error, m, "Invalid method header local vars signature token 0x%08x", local_var_sig_tok);
 			goto fail;
 		}
-		mono_metadata_decode_row (t, idx, cols, MONO_STAND_ALONE_SIGNATURE_SIZE);
+		mono_metadata_decode_row (t, idx - 1, cols, MONO_STAND_ALONE_SIGNATURE_SIZE);
 
 		if (!mono_verifier_verify_standalone_signature (m, cols [MONO_STAND_ALONE_SIGNATURE], error))
 			goto fail;
 	}
 	if (fat_flags & METHOD_HEADER_MORE_SECTS) {
-		clauses = parse_section_data (m, &num_clauses, (const unsigned char*)ptr, error);
+		clauses = parse_section_data (m, &num_clauses, (const unsigned char*)ptr, (const unsigned char*)end, error);
 		goto_if_nok (error, fail);
 	}
 	if (local_var_sig_tok) {
@@ -4806,11 +4866,15 @@ mono_metadata_parse_mh_full (MonoImage *m, MonoGenericContainer *container, cons
 		int len=0, i;
 
 		locals_ptr = mono_metadata_blob_heap (m, cols [MONO_STAND_ALONE_SIGNATURE]);
-		mono_metadata_decode_blob_size (locals_ptr, &locals_ptr);
+		const int blob_size = mono_metadata_decode_blob_size (locals_ptr, &locals_ptr);
 		if (*locals_ptr != 0x07)
 			g_warning ("wrong signature for locals blob");
 		locals_ptr++;
 		len = mono_metadata_decode_value (locals_ptr, &locals_ptr);
+		if (len < 0 || len > blob_size) {
+			mono_error_set_bad_image (error, m, "Invalid local vars signature with token 0x%08x", local_var_sig_tok);
+			goto fail;
+		}
 		mh = (MonoMethodHeader *)g_malloc0 (MONO_SIZEOF_METHOD_HEADER + len * sizeof (MonoType*) + num_clauses * sizeof (MonoExceptionClause));
 		mh->num_locals = len;
 		for (i = 0; i < len; ++i) {
@@ -6873,6 +6937,11 @@ mono_type_create_from_typespec_checked (MonoImage *image, guint32 type_spec, Mon
 		return type;
 
 	t = &image->tables [MONO_TABLE_TYPESPEC];
+
+	if (!idx || mono_metadata_table_bounds_check (image, MONO_TABLE_TYPESPEC, idx)) {
+		mono_error_set_bad_image (error, image, "Invalid type token 0x%08x", type_spec);
+		return NULL;
+	}
 
 	mono_metadata_decode_row (t, idx-1, cols, MONO_TYPESPEC_SIZE);
 	ptr = mono_metadata_blob_heap (image, cols [MONO_TYPESPEC_SIGNATURE]);

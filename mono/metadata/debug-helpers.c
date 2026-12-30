@@ -694,7 +694,7 @@ dis_one (GString *str, MonoDisHelper *dh, MonoMethod *method, const unsigned cha
 		char *blob2 = NULL;
 
 		token = read32 (ip);
-		if (!image_is_dynamic (method->klass->image) && !method_is_dynamic (method) && mono_metadata_token_index (token) < method->klass->image->heap_us.size) {
+		if (!image_is_dynamic (method->klass->image) && !method_is_dynamic (method) && mono_metadata_is_valid_user_string (method->klass->image, mono_metadata_token_index (token))) {
 			blob = mono_metadata_user_string (method->klass->image, mono_metadata_token_index (token));
 
 			len2 = mono_metadata_decode_blob_size (blob, &blob);

@@ -2219,6 +2219,17 @@ mono_class_from_mono_type_internal (MonoType *type)
 	return NULL;
 }
 
+static gboolean
+is_valid_type_token (MonoImage *image, guint32 token)
+{
+	const int table = mono_metadata_token_table (token);
+	const guint32 idx = mono_metadata_token_index (token);
+
+	if (table != MONO_TABLE_TYPEDEF && table != MONO_TABLE_TYPEREF && table != MONO_TABLE_TYPESPEC)
+		return FALSE;
+	return idx > 0 && !mono_metadata_table_bounds_check (image, table, idx);
+}
+
 /**
  * mono_type_retrieve_from_typespec
  * \param image context where the image is created
@@ -2228,9 +2239,14 @@ mono_class_from_mono_type_internal (MonoType *type)
 static MonoType *
 mono_type_retrieve_from_typespec (MonoImage *image, guint32 type_spec, MonoGenericContext *context, gboolean *did_inflate, MonoError *error)
 {
-	MonoType *t = mono_type_create_from_typespec_checked (image, type_spec, error);
-
 	*did_inflate = FALSE;
+
+	if (!is_valid_type_token (image, type_spec)) {
+		mono_error_set_bad_image (error, image, "Invalid type token 0x%08x", type_spec);
+		return NULL;
+	}
+
+	MonoType *t = mono_type_create_from_typespec_checked (image, type_spec, error);
 
 	if (!t)
 		return NULL;
@@ -2864,6 +2880,11 @@ mono_class_get_checked (MonoImage *image, guint32 type_token, MonoError *error)
 		}
 		klass = (MonoClass *)mono_lookup_dynamic_token (image, type_token, NULL, error);
 		goto done;
+	}
+
+	if (!is_valid_type_token (image, type_token)) {
+		mono_error_set_bad_image (error, image, "Invalid type token 0x%08x", type_token);
+		return NULL;
 	}
 
 	switch (type_token & 0xff000000){
@@ -3942,7 +3963,7 @@ mono_class_is_assignable_from_general (MonoClass *klass, MonoClass *oklass, gboo
 	 */
 	if (mono_type_is_generic_argument (oklass_byval_arg)) {
 		MonoGenericParam *gparam = oklass_byval_arg->data.generic_param;
-		MonoClass **constraints = mono_generic_container_get_param_info (gparam->owner, gparam->num)->constraints;
+		MonoClass **constraints = mono_generic_param_info (gparam)->constraints;
 		int i;
 
 		if (constraints) {
@@ -4620,7 +4641,10 @@ mono_ldtoken_checked (MonoImage *image, guint32 token, MonoClass **handle_class,
 	}
 	case MONO_TOKEN_FIELD_DEF: {
 		MonoClass *klass;
-		guint32 type = mono_metadata_typedef_from_field (image, mono_metadata_token_index (token));
+		const guint32 idx = mono_metadata_token_index (token);
+		guint32 type = 0;
+		if (idx && !mono_metadata_table_bounds_check (image, MONO_TABLE_FIELD, idx))
+			type = mono_metadata_typedef_from_field (image, idx);
 		if (!type) {
 			mono_error_set_bad_image (error, image, "Bad ldtoken %x", token);
 			return NULL;
@@ -4648,7 +4672,12 @@ mono_ldtoken_checked (MonoImage *image, guint32 token, MonoClass **handle_class,
 	case MONO_TOKEN_MEMBER_REF: {
 		guint32 cols [MONO_MEMBERREF_SIZE];
 		const char *sig;
-		mono_metadata_decode_row (&image->tables [MONO_TABLE_MEMBERREF], mono_metadata_token_index (token) - 1, cols, MONO_MEMBERREF_SIZE);
+		const guint32 idx = mono_metadata_token_index (token);
+		if (!idx || mono_metadata_table_bounds_check (image, MONO_TABLE_MEMBERREF, idx)) {
+			mono_error_set_bad_image (error, image, "Bad ldtoken %x", token);
+			return NULL;
+		}
+		mono_metadata_decode_row (&image->tables [MONO_TABLE_MEMBERREF], idx - 1, cols, MONO_MEMBERREF_SIZE);
 		sig = mono_metadata_blob_heap (image, cols [MONO_MEMBERREF_SIGNATURE]);
 		mono_metadata_decode_blob_size (sig, &sig);
 		if (*sig == 0x6) { /* it's a field */

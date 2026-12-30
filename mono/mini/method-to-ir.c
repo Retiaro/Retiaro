@@ -5158,6 +5158,133 @@ exception_exit:
 	return 1;
 }
 
+/*
+ * has_unknown_type_param:
+ *
+ *   Whenever TYPE contains a type parameter which the method doesn't have, or a generic type without
+ * type arguments. The other type parameters were replaced by a type or, in shared code, by a type
+ * parameter with a constraint.
+ */
+static gboolean
+has_unknown_type_param (MonoCompile *cfg, MonoType *type)
+{
+	int i;
+
+	switch (type->type) {
+	case MONO_TYPE_VAR:
+	case MONO_TYPE_MVAR:
+		return !cfg->gshared || !type->data.generic_param->gshared_constraint;
+	case MONO_TYPE_CLASS:
+	case MONO_TYPE_VALUETYPE:
+		return mono_class_is_gtd (type->data.klass);
+	case MONO_TYPE_SZARRAY:
+		return has_unknown_type_param (cfg, m_class_get_byval_arg (type->data.klass));
+	case MONO_TYPE_ARRAY:
+		return has_unknown_type_param (cfg, m_class_get_byval_arg (type->data.array->eklass));
+	case MONO_TYPE_PTR:
+		return has_unknown_type_param (cfg, type->data.type);
+	case MONO_TYPE_GENERICINST: {
+		MonoGenericInst *inst = type->data.generic_class->context.class_inst;
+
+		for (i = 0; i < inst->type_argc; ++i) {
+			if (has_unknown_type_param (cfg, inst->type_argv [i]))
+				return TRUE;
+		}
+		return FALSE;
+	}
+	default:
+		return FALSE;
+	}
+}
+
+/*
+ * local_has_unknown_type_param:
+ *
+ *   .NET Framework only needs the size of a local variable, so it accepts pointers. The 32 bit version
+ * also accepts references.
+ */
+static gboolean
+local_has_unknown_type_param (MonoCompile *cfg, MonoType *type)
+{
+	if (type->byref || type->type == MONO_TYPE_PTR)
+		return FALSE;
+	if (TARGET_SIZEOF_VOID_P == 4 && type->type != MONO_TYPE_VAR && type->type != MONO_TYPE_MVAR && MONO_TYPE_IS_REFERENCE (type))
+		return FALSE;
+	return has_unknown_type_param (cfg, type);
+}
+
+static gboolean
+parent_has_unknown_type_param (MonoCompile *cfg, MonoClass *klass)
+{
+	return !mono_class_is_gtd (klass) && has_unknown_type_param (cfg, m_class_get_byval_arg (klass));
+}
+
+static gboolean
+signature_has_unknown_type_param (MonoCompile *cfg, MonoMethodSignature *sig)
+{
+	int i;
+
+	for (i = 0; i < sig->param_count; ++i) {
+		if (has_unknown_type_param (cfg, sig->params [i]))
+			return TRUE;
+	}
+	return has_unknown_type_param (cfg, sig->ret);
+}
+
+static gboolean
+method_has_unknown_type_param (MonoCompile *cfg, MonoMethod *method)
+{
+	MonoGenericInst *inst = method->is_inflated ? mono_method_get_context (method)->method_inst : NULL;
+	int i;
+
+	for (i = 0; inst && i < inst->type_argc; ++i) {
+		if (has_unknown_type_param (cfg, inst->type_argv [i]))
+			return TRUE;
+	}
+	return parent_has_unknown_type_param (cfg, method->klass);
+}
+
+/* The type parameters of the code of wrappers are not checked */
+static gboolean
+has_checked_type_params (MonoMethod *method)
+{
+	return method->wrapper_type == MONO_WRAPPER_NONE || method->wrapper_type == MONO_WRAPPER_DYNAMIC_METHOD;
+}
+
+/*
+ * check_tail_prefix:
+ *
+ *   A call with the tail. prefix has to be followed by ret. The 64 bit version of .NET Framework ignores
+ * the prefix when there are nops between them. NEXT_IP is after the call.
+ */
+static gboolean
+check_tail_prefix (MonoCompile *cfg, MonoMethod *method, const guchar *next_ip, const guchar *end, guint *ins_flag)
+{
+	if (!(*ins_flag & MONO_INST_TAILCALL) || method->wrapper_type != MONO_WRAPPER_NONE || (next_ip < end && next_ip [0] == CEE_RET))
+		return TRUE;
+
+	*ins_flag &= ~MONO_INST_TAILCALL;
+	/* This branch might not be in the original code */
+	if (cfg->reordered_il && cfg->method == method && next_ip < end && next_ip [0] == CEE_BR)
+		return TRUE;
+	if (TARGET_SIZEOF_VOID_P == 8) {
+		while (next_ip < end && next_ip [0] == CEE_NOP)
+			next_ip ++;
+	}
+	return next_ip < end && next_ip [0] == CEE_RET;
+}
+
+/* Return NULL when the class can't be loaded, or can't be used in METHOD */
+static MonoClass *
+get_class (MonoCompile *cfg, MonoMethod *method, guint32 token, MonoGenericContext *context)
+{
+	MonoClass *klass = mini_get_class (method, token, context);
+
+	if (klass && has_checked_type_params (method) && has_unknown_type_param (cfg, m_class_get_byval_arg (klass)))
+		return NULL;
+	return klass;
+}
+
 static MonoMethod *
 mini_get_method_allow_open (MonoMethod *m, guint32 token, MonoClass *klass, MonoGenericContext *context, MonoError *error)
 {
@@ -5185,6 +5312,11 @@ mini_get_method (MonoCompile *cfg, MonoMethod *m, guint32 token, MonoClass *klas
 
 	if (method && cfg && !cfg->gshared && mono_class_is_open_constructed_type (m_class_get_byval_arg (method->klass))) {
 		mono_error_set_bad_image (cfg->error, m_class_get_image (cfg->method->klass), "Method with open type while not compiling gshared");
+		method = NULL;
+	}
+
+	if (method && cfg && has_checked_type_params (m) && method_has_unknown_type_param (cfg, method)) {
+		mono_error_set_bad_image (cfg->error, m_class_get_image (cfg->method->klass), "Method with an unknown type parameter");
 		method = NULL;
 	}
 
@@ -5571,8 +5703,11 @@ emit_optimized_ldloca_ir (MonoCompile *cfg, guchar *ip, guchar *end, int local)
 
 	if  ((ip = il_read_initobj (ip, end, &token)) && ip_in_bb (cfg, cfg->cbb, start + 1)) {
 		/* From the INITOBJ case */
-		klass = mini_get_class (cfg->current_method, token, cfg->generic_context);
+		klass = get_class (cfg, cfg->current_method, token, cfg->generic_context);
 		CHECK_TYPELOAD (klass);
+		/* The local might have another type */
+		if (klass != cfg->locals [local]->klass)
+			return NULL;
 		type = mini_get_underlying_type (m_class_get_byval_arg (klass));
 		emit_init_local (cfg, local, type, TRUE);
 		return ip;
@@ -6185,6 +6320,47 @@ emit_setret (MonoCompile *cfg, MonoInst *val)
 }
 
 /*
+ * check_clauses:
+ *
+ *   Return whenever every exception clause of HEADER starts and ends between two instructions.
+ */
+static gboolean
+check_clauses (MonoCompile *cfg, MonoMethodHeader *header)
+{
+	const guint8 *end = header->code + header->code_size;
+	const guint8 *ip = header->code;
+	guint8 *is_start = (guint8 *)mono_mempool_alloc0 (cfg->mempool, header->code_size + 1);
+
+	while (ip < end) {
+		MonoOpcodeEnum opcode;
+		const guint8 *start = ip;
+		int size = mono_opcode_value_and_size (&ip, end, &opcode);
+
+		if (size < 1)
+			break;
+		is_start [start - header->code] = TRUE;
+		ip = start + size;
+	}
+	is_start [header->code_size] = TRUE;
+
+#define IS_BOUNDARY(offset) ((offset) <= header->code_size && is_start [(offset)])
+	for (int i = 0; i < header->num_clauses; ++i) {
+		MonoExceptionClause *clause = &header->clauses [i];
+		const guint64 try_end = (guint64)clause->try_offset + clause->try_len;
+		const guint64 handler_end = (guint64)clause->handler_offset + clause->handler_len;
+
+		if (!clause->try_len || !clause->handler_len)
+			return FALSE;
+		if (!IS_BOUNDARY (clause->try_offset) || !IS_BOUNDARY (try_end) || !IS_BOUNDARY (clause->handler_offset) || !IS_BOUNDARY (handler_end))
+			return FALSE;
+		if (clause->flags == MONO_EXCEPTION_CLAUSE_FILTER && (!IS_BOUNDARY (clause->data.filter_offset) || clause->data.filter_offset >= clause->handler_offset))
+			return FALSE;
+	}
+#undef IS_BOUNDARY
+	return TRUE;
+}
+
+/*
  * Emit a call to enter the interpreter for methods with filter clauses.
  */
 static void
@@ -6339,18 +6515,57 @@ branch_target:
 }
 
 /*
+ * is_same_return:
+ *
+ *   Whenever a method which returns A can jump to a method which returns B.
+ */
+static gboolean
+is_same_return (MonoCompile *cfg, MonoType *a, MonoType *b)
+{
+	a = mini_get_underlying_type (a);
+	b = mini_get_underlying_type (b);
+	if (a->type == MONO_TYPE_VOID || b->type == MONO_TYPE_VOID)
+		return a->type == b->type;
+	if (mini_type_is_vtype (a) || mini_type_is_vtype (b))
+		return mono_metadata_type_equal (a, b);
+	return mini_type_to_stack_type (cfg, a) == mini_type_to_stack_type (cfg, b);
+}
+
+/*
+ * check_clause_ends:
+ *
+ *   Return whenever there is a basic block after each try block and each handler. There is none if
+ * they end in the middle of code which is never reached.
+ */
+static gboolean
+check_clause_ends (MonoCompile *cfg, MonoMethodHeader *header)
+{
+	for (int i = 0; i < header->num_clauses; ++i) {
+		MonoExceptionClause *clause = &header->clauses [i];
+		const guint32 try_end = clause->try_offset + clause->try_len;
+		const guint32 handler_end = clause->handler_offset + clause->handler_len;
+
+		if (try_end < header->code_size && !cfg->cil_offset_to_bb [try_end])
+			return FALSE;
+		if (handler_end < header->code_size && !cfg->cil_offset_to_bb [handler_end])
+			return FALSE;
+	}
+	return TRUE;
+}
+
+/*
  * check_stack_depths:
  *
- *   Check that all the branches to a basic block leave as many values on the stack as it expects.
+ *   Check that all the branches to a basic block leave as many values on the stack as it expects,
+ * from the block BB to the block END_BB.
  * handle_stack_args () is not called when the stack is empty, so it can't find all the differences.
  */
 static gboolean
-check_stack_depths (MonoCompile *cfg)
+check_stack_depths (MonoBasicBlock *bb, MonoBasicBlock *end_bb)
 {
-	MonoBasicBlock *bb;
 	int i;
 
-	for (bb = cfg->bb_entry; bb; bb = bb->next_bb) {
+	for (; bb && bb != end_bb; bb = bb->next_bb) {
 		for (i = 0; i < bb->out_count; ++i) {
 			MonoBasicBlock *outb = bb->out_bb [i];
 
@@ -6542,6 +6757,21 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 		generic_context = &generic_container->context;
 	cfg->generic_context = generic_context;
 
+	if (has_checked_type_params (method)) {
+		if (signature_has_unknown_type_param (cfg, sig))
+			UNVERIFIED;
+		for (i = 0; i < header->num_locals; ++i) {
+			if (local_has_unknown_type_param (cfg, header->locals [i]))
+				UNVERIFIED;
+		}
+		for (i = 0; i < header->num_clauses; ++i) {
+			MonoExceptionClause *clause = &header->clauses [i];
+
+			if (clause->flags == MONO_EXCEPTION_CLAUSE_NONE && clause->data.catch_class && has_unknown_type_param (cfg, m_class_get_byval_arg (clause->data.catch_class)))
+				UNVERIFIED;
+		}
+	}
+
 	if (!cfg->gshared)
 		g_assert (!sig->has_type_parameters);
 
@@ -6593,6 +6823,9 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 			cfg->spvars = g_hash_table_new (NULL, NULL);
 			cfg->exvars = g_hash_table_new (NULL, NULL);
 		}
+		if (header->num_clauses && !check_clauses (cfg, header))
+			UNVERIFIED;
+
 		/* handle exception clauses */
 		for (i = 0; i < header->num_clauses; ++i) {
 			MonoBasicBlock *try_bb;
@@ -6950,11 +7183,24 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 			emit_class_init (cfg, method->klass);
 		}
 
+		/* A branch goes to the middle of this instruction */
+		for (int j = 1; j < op_size; ++j) {
+			if (cfg->cil_offset_to_bb [ip - header->code + j])
+				UNVERIFIED;
+		}
+
 		if (skip_dead_blocks) {
 			int ip_offset = ip - header->code;
 
 			if (ip_offset == bb->end)
 				bb = bb->next;
+
+			if (il_op == MONO_CEE_ENDFILTER) {
+				int filter_end = mini_get_filter_end (header, ip_offset + op_size);
+
+				if (filter_end && filter_end != ip_offset + op_size)
+					UNVERIFIED;
+			}
 
 			if (bb->dead) {
 				g_assert (op_size > 0); /*The BB formation pass must catch all bad ops*/
@@ -7315,7 +7561,6 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 
 			if (stack_start != sp)
 				UNVERIFIED;
-			/* FIXME: check the signature matches */
 			cmethod = mini_get_method (cfg, method, token, NULL, generic_context);
 			CHECK_CFG_ERROR;
  
@@ -7326,6 +7571,8 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 
 			fsig = mono_method_signature_internal (cmethod);
 			n = fsig->param_count + fsig->hasthis;
+			if (fsig->param_count != sig->param_count || fsig->hasthis != sig->hasthis || !is_same_return (cfg, sig->ret, fsig->ret))
+				UNVERIFIED;
 			if (cfg->llvm_only) {
 				MonoInst **args;
 
@@ -7357,8 +7604,13 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 				call->signature = fsig;
 				call->args = (MonoInst **)mono_mempool_alloc (cfg->mempool, sizeof (MonoInst*) * n);
 				call->inst.inst_p0 = cmethod;
-				for (i = 0; i < n; ++i)
+				for (i = 0; i < n; ++i) {
 					EMIT_NEW_ARGLOAD (cfg, call->args [i], i);
+					if (i >= fsig->hasthis)
+						call->args [i] = convert_value (cfg, fsig->params [i - fsig->hasthis], call->args [i]);
+				}
+				if (check_call_signature (cfg, fsig, call->args))
+					UNVERIFIED;
 
 				if (mini_type_is_vtype (mini_get_underlying_type (call->signature->ret)))
 					call->vret_var = cfg->vret_addr;
@@ -7381,6 +7633,9 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 			common_call = TRUE; // i.e. skip_ret/push_res/seq_point logic
 			cmethod = NULL;
 
+			if (!check_tail_prefix (cfg, method, next_ip, end, &ins_flag))
+				UNVERIFIED;
+
 			gboolean const inst_tailcall = G_UNLIKELY (debug_tailcall_try_all
 							? (next_ip < end && next_ip [0] == CEE_RET)
 							: ((ins_flag & MONO_INST_TAILCALL) != 0));
@@ -7393,6 +7648,8 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 			g_assert (addr);
 			fsig = mini_get_signature (method, token, generic_context, cfg->error);
 			CHECK_CFG_ERROR;
+			if (has_checked_type_params (method) && signature_has_unknown_type_param (cfg, fsig))
+				UNVERIFIED;
 
 			if (method->dynamic && fsig->pinvoke) {
 				MonoInst *args [3];
@@ -7572,6 +7829,9 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 			gboolean tailcall_virtual; tailcall_virtual = FALSE;
 			gboolean tailcall_extra_arg; tailcall_extra_arg = FALSE;
 
+			if (!check_tail_prefix (cfg, method, next_ip, end, &ins_flag))
+				UNVERIFIED;
+
 			gboolean inst_tailcall; inst_tailcall = G_UNLIKELY (debug_tailcall_try_all
 							? (next_ip < end && next_ip [0] == CEE_RET)
 							: ((ins_flag & MONO_INST_TAILCALL) != 0));
@@ -7583,11 +7843,18 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 
 			cmethod = mini_get_method (cfg, method, token, NULL, generic_context);
 			CHECK_CFG_ERROR;
+			if (cmethod->is_generic && has_checked_type_params (method))
+				UNVERIFIED;
 
 			if (cfg->verbose_level > 3)
 				printf ("cmethod = %s\n", mono_method_get_full_name (cmethod));
 
 			MonoMethod *cil_method; cil_method = cmethod;
+
+			if (virtual_ && (cmethod->flags & METHOD_ATTRIBUTE_STATIC)) {
+				mono_error_set_method_missing (cfg->error, cmethod->klass, cmethod->name, mono_method_signature_internal (cmethod), NULL);
+				CHECK_CFG_ERROR;
+			}
 				
 			if (constrained_class) {
 				gboolean constrained_is_generic_param =
@@ -7745,8 +8012,8 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 			if (!cfg->gshared && mono_class_is_gtd (cmethod->klass))
 				UNVERIFIED;
 
-			if (!cfg->gshared)
-				g_assert (!mono_method_check_context_used (cmethod));
+			if (!cfg->gshared && mono_method_check_context_used (cmethod))
+				UNVERIFIED;
 
 			CHECK_STACK (n);
 
@@ -8318,7 +8585,7 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 					addr = mini_emit_ldelema_ins (cfg, cmethod, sp, ip, FALSE);
 					ins = addr;
 				} else {
-					g_assert_not_reached ();
+					UNVERIFIED;
 				}
 
 				emit_widen = FALSE;
@@ -8468,8 +8735,8 @@ calli_end:
 			CHECK_CFG_EXCEPTION;
 
 			if (skip_ret) {
-				// FIXME When not followed by CEE_RET, correct behavior is to raise an exception.
-				g_assert (next_ip [0] == CEE_RET);
+				if (next_ip [0] != CEE_RET)
+					UNVERIFIED;
 				next_ip += 1;
 				il_op = MonoOpcodeEnum_Invalid; // Call or ret? Unclear.
 			}
@@ -9025,7 +9292,7 @@ calli_end:
 			MONO_EMIT_NEW_IMPLICIT_EXCEPTION (cfg);
 			GSHAREDVT_FAILURE (il_op);
 			GSHAREDVT_FAILURE (*ip);
-			klass = mini_get_class (method, token, generic_context);
+			klass = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 			sp -= 2;
 			mini_emit_memory_copy (cfg, sp [0], sp [1], klass, FALSE, ins_flag);
@@ -9037,7 +9304,7 @@ calli_end:
 
 			MONO_EMIT_NEW_IMPLICIT_EXCEPTION (cfg);
 			--sp;
-			klass = mini_get_class (method, token, generic_context);
+			klass = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 
 			/* Optimize the common ldobj+stloc combination */
@@ -9113,7 +9380,7 @@ calli_end:
 					EMIT_NEW_PCONST (cfg, iargs [0], str);
 				*sp = mono_emit_jit_icall (cfg, mono_string_new_wrapper_internal, iargs);
 			} else {
-				if (!image_is_dynamic (image) && mono_metadata_token_index (n) >= image->heap_us.size)
+				if (!image_is_dynamic (image) && !mono_metadata_is_valid_user_string (image, mono_metadata_token_index (n)))
 					UNVERIFIED;
 				if (cfg->opt & MONO_OPT_SHARED) {
 					MonoInst *iargs [3];
@@ -9421,7 +9688,7 @@ calli_end:
 		case MONO_CEE_ISINST: {
 			MONO_EMIT_NEW_IMPLICIT_EXCEPTION (cfg);
 			--sp;
-			klass = mini_get_class (method, token, generic_context);
+			klass = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 			if (sp [0]->type != STACK_OBJ)
 				UNVERIFIED;
@@ -9444,7 +9711,7 @@ calli_end:
 
 			MONO_EMIT_NEW_IMPLICIT_EXCEPTION (cfg);
 			--sp;
-			klass = mini_get_class (method, token, generic_context);
+			klass = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 
 			mono_save_token_info (cfg, image, token, klass);
@@ -9489,7 +9756,7 @@ calli_end:
 			MONO_EMIT_NEW_IMPLICIT_EXCEPTION (cfg);
 			--sp;
 			val = *sp;
-			klass = mini_get_class (method, token, generic_context);
+			klass = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 
 			mono_save_token_info (cfg, image, token, klass);
@@ -9535,7 +9802,7 @@ calli_end:
 			    (ip = il_read_callvirt (ip, end, &callvirt_token)) &&
 			    ip_in_bb (cfg, cfg->cbb, ip) &&
 			    m_class_is_enumtype (klass) &&
-			    (enum_class = mini_get_class (method, constrained_token, generic_context)) &&
+			    (enum_class = get_class (cfg, method, constrained_token, generic_context)) &&
 			    (has_flag = mini_get_method (cfg, method, callvirt_token, NULL, generic_context)) &&
 			    has_flag->klass == mono_defaults.enum_class &&
 			    !strcmp (has_flag->name, "HasFlag") &&
@@ -9568,7 +9835,7 @@ calli_end:
 			if ((cfg->opt & MONO_OPT_INTRINS) &&
 			    next_ip < end && ip_in_bb (cfg, cfg->cbb, next_ip) &&
 			    (ip = il_read_unbox_any (next_ip, end, &unbox_any_token))) {
-				MonoClass *unbox_klass = mini_get_class (method, unbox_any_token, generic_context);
+				MonoClass *unbox_klass = get_class (cfg, method, unbox_any_token, generic_context);
 				CHECK_TYPELOAD (unbox_klass);
 
 				if (klass == unbox_klass) {
@@ -9586,6 +9853,7 @@ calli_end:
 			guint32 gettype_token;
 			if ((ip = il_read_call(next_ip, end, &gettype_token)) && ip_in_bb (cfg, cfg->cbb, ip)) {
 				MonoMethod* gettype_method = mini_get_method (cfg, method, gettype_token, NULL, generic_context);
+				CHECK_CFG_ERROR;
 				if (!strcmp (gettype_method->name, "GetType") && gettype_method->klass == mono_defaults.object_class) {
 					mono_class_init_internal(klass);
 					if (mono_class_get_checked (m_class_get_image (klass), m_class_get_type_token (klass), error) == klass) {
@@ -9684,12 +9952,15 @@ calli_end:
 		case MONO_CEE_UNBOX: {
 			MONO_EMIT_NEW_IMPLICIT_EXCEPTION (cfg);
 			--sp;
-			klass = mini_get_class (method, token, generic_context);
+			klass = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 
 			mono_save_token_info (cfg, image, token, klass);
 
 			context_used = mini_class_check_context_used (cfg, klass);
+
+			if (m_class_get_rank (klass))
+				UNVERIFIED;
 
 			if (mono_class_is_nullable (klass)) {
 				MonoInst *val;
@@ -9753,6 +10024,8 @@ calli_end:
 				if (!field)
 					CHECK_TYPELOAD (klass);
 				CHECK_CFG_ERROR;
+				if (parent_has_unknown_type_param (cfg, klass))
+					UNVERIFIED;
 			}
 			if (!dont_verify && !cfg->skip_visibility && !mono_method_can_access_field (method, field))
 				FIELD_ACCESS_FAILURE (method, field);
@@ -9770,6 +10043,8 @@ calli_end:
 			*/
 
 			ftype = mono_field_get_type_internal (field);
+			if (!is_instance && !(ftype->attrs & FIELD_ATTRIBUTE_STATIC))
+				UNVERIFIED;
 
 			/*
 			 * LDFLD etc. is usable on static fields as well, so convert those cases to
@@ -9798,6 +10073,8 @@ calli_end:
 			}
 
 			context_used = mini_class_check_context_used (cfg, klass);
+			if (!is_instance && !context_used && mono_class_is_gtd (klass))
+				UNVERIFIED;
 
 			if (il_op == MONO_CEE_LDSFLD) {
 				ins = mini_emit_inst_for_field_load (cfg, field);
@@ -9922,6 +10199,17 @@ calli_end:
 			} else 
 #endif
 			if (is_instance) {
+				if (sp [0]->type == STACK_VTYPE && sp [0]->klass != klass && !mini_is_gsharedvt_variable_klass (klass) && !mini_is_gsharedvt_variable_klass (sp [0]->klass)) {
+					/* The field is not in this struct */
+					if (m_class_is_valuetype (klass)) {
+						sp [0] = convert_struct (cfg, m_class_get_byval_arg (klass), sp [0]);
+					} else {
+						EMIT_NEW_PCONST (cfg, sp [0], NULL);
+						sp [0]->type = STACK_OBJ;
+						sp [0]->klass = klass;
+					}
+				}
+
 				if (sp [0]->type == STACK_VTYPE) {
 					MonoInst *var;
 
@@ -9930,8 +10218,8 @@ calli_end:
 					var = get_vreg_to_inst (cfg, sp [0]->dreg);
 					if (!var)
 						var = mono_compile_create_var_for_vreg (cfg, m_class_get_byval_arg (klass), OP_LOCAL, sp [0]->dreg);
-					else
-						g_assert (var->klass == klass);
+					else if (var->klass != klass)
+						UNVERIFIED;
 
 					EMIT_NEW_VARLOADA (cfg, ins, var, m_class_get_byval_arg (var->klass));
 					sp [0] = ins;
@@ -10306,7 +10594,7 @@ field_access_end:
 		case MONO_CEE_STOBJ:
 			MONO_EMIT_NEW_IMPLICIT_EXCEPTION (cfg);
 			sp -= 2;
-			klass = mini_get_class (method, token, generic_context);
+			klass = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 
 			CHECK_STORED_KIND (m_class_get_byval_arg (klass), sp [1]);
@@ -10328,7 +10616,7 @@ field_access_end:
 			MONO_EMIT_NEW_IMPLICIT_EXCEPTION (cfg);
 			--sp;
 
-			klass = mini_get_class (method, token, generic_context);
+			klass = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 			if (m_class_get_byval_arg (klass)->type == MONO_TYPE_VOID)
 				UNVERIFIED;
@@ -10465,7 +10753,7 @@ field_access_end:
 
 			cfg->flags |= MONO_CFG_HAS_LDELEMA;
 
-			klass = mini_get_class (method, token, generic_context);
+			klass = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 			/* we need to make sure that this array is exactly the type it needs
 			 * to be for correctness. the wrappers are lax with their usage
@@ -10499,7 +10787,7 @@ field_access_end:
 			sp -= 2;
 
 			if (il_op == MONO_CEE_LDELEM) {
-				klass = mini_get_class (method, token, generic_context);
+				klass = get_class (cfg, method, token, generic_context);
 				CHECK_TYPELOAD (klass);
 				mono_class_init_internal (klass);
 			}
@@ -10545,7 +10833,7 @@ field_access_end:
 			cfg->flags |= MONO_CFG_HAS_LDELEMA;
 
 			if (il_op == MONO_CEE_STELEM) {
-				klass = mini_get_class (method, token, generic_context);
+				klass = get_class (cfg, method, token, generic_context);
 				CHECK_TYPELOAD (klass);
 				mono_class_init_internal (klass);
 			}
@@ -10598,7 +10886,9 @@ field_access_end:
 
 			MONO_INST_NEW (cfg, ins, il_op);
 			--sp;
-			klass = mini_get_class (method, token, generic_context);
+			if (sp [0]->type != STACK_VTYPE || sp [0]->klass != mono_defaults.typed_reference_class)
+				UNVERIFIED;
+			klass = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 
 			context_used = mini_class_check_context_used (cfg, klass);
@@ -10635,7 +10925,7 @@ field_access_end:
 
 			MONO_INST_NEW (cfg, ins, il_op);
 			--sp;
-			klass = mini_get_class (method, token, generic_context);
+			klass = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 
 			context_used = mini_class_check_context_used (cfg, klass);
@@ -10672,6 +10962,10 @@ field_access_end:
 			else {
 				handle = mono_ldtoken_checked (image, n, &handle_class, generic_context, cfg->error);
 				CHECK_CFG_ERROR;
+				if (handle && ((handle_class == mono_defaults.typehandle_class && parent_has_unknown_type_param (cfg, mono_class_from_mono_type_internal ((MonoType *)handle))) ||
+						(handle_class == mono_defaults.fieldhandle_class && parent_has_unknown_type_param (cfg, ((MonoClassField *)handle)->parent)) ||
+						(handle_class == mono_defaults.methodhandle_class && method_has_unknown_type_param (cfg, (MonoMethod *)handle))))
+					UNVERIFIED;
 			}
 			if (!handle)
 				LOAD_ERROR;
@@ -10687,6 +10981,8 @@ field_access_end:
 					context_used = mini_class_check_context_used (cfg, mono_class_from_mono_type_internal ((MonoType *)handle));
 				} else if (handle_class == mono_defaults.fieldhandle_class)
 					context_used = mini_class_check_context_used (cfg, ((MonoClassField*)handle)->parent);
+				else if (handle_class == mono_defaults.methodhandle_class && ((MonoMethod *)handle)->is_generic)
+					context_used = mini_class_check_context_used (cfg, ((MonoMethod *)handle)->klass);
 				else if (handle_class == mono_defaults.methodhandle_class)
 					context_used = mini_method_check_context_used (cfg, (MonoMethod *)handle);
 				else
@@ -10724,6 +11020,8 @@ field_access_end:
 					(cmethod = mini_get_method (cfg, method, read32 (next_ip + 1), NULL, generic_context)) &&
 					(cmethod->klass == mono_defaults.systemtype_class) &&
 					(strcmp (cmethod->name, "GetTypeFromHandle") == 0)) {
+					if (handle_class != mono_defaults.typehandle_class)
+						UNVERIFIED;
 					MonoClass *tclass = mono_class_from_mono_type_internal ((MonoType *)handle);
 
 					mono_class_init_internal (tclass);
@@ -10733,6 +11031,7 @@ field_access_end:
 					guint32 is_vt_token;
 					if ((is_vt_ip = il_read_call (next_ip + 5, end, &is_vt_token)) && ip_in_bb (cfg, cfg->cbb, is_vt_ip)) {
 						MonoMethod *is_vt_method = mini_get_method (cfg, method, is_vt_token, NULL, generic_context);
+						CHECK_CFG_ERROR;
 						if (is_vt_method->klass == mono_defaults.systemtype_class &&
 							!mini_is_gsharedvt_variable_klass (tclass) &&
 							!mono_class_is_open_constructed_type (m_class_get_byval_arg (tclass)) &&
@@ -11290,6 +11589,8 @@ mono_ldptr:
 			addr = *sp;
 			fsig = mini_get_signature (method, token, generic_context, cfg->error);
 			CHECK_CFG_ERROR;
+			if (has_checked_type_params (method) && signature_has_unknown_type_param (cfg, fsig))
+				UNVERIFIED;
 
 			if (cfg->llvm_only)
 				cfg->signatures = g_slist_prepend_mempool (cfg->mempool, cfg->signatures, fsig);
@@ -11521,7 +11822,8 @@ mono_ldptr:
 
 			mono_save_token_info (cfg, image, n, cmethod);
 
-			context_used = mini_method_check_context_used (cfg, cmethod);
+			/* The method might have no type arguments */
+			context_used = cmethod->is_generic ? mini_class_check_context_used (cfg, cmethod->klass) : mini_method_check_context_used (cfg, cmethod);
 
 			cil_method = cmethod;
 			if (!dont_verify && !cfg->skip_visibility && !mono_method_can_access_method (method, cmethod))
@@ -11539,7 +11841,7 @@ mono_ldptr:
 			 */
 			if ((sp > stack_start) && (next_ip + 4 < end) && ip_in_bb (cfg, cfg->cbb, next_ip) && (next_ip [0] == CEE_NEWOBJ)) {
 				MonoMethod *ctor_method = mini_get_method (cfg, method, read32 (next_ip + 1), NULL, generic_context);
-				if (ctor_method && (m_class_get_parent (ctor_method->klass) == mono_defaults.multicastdelegate_class)) {
+				if (ctor_method && sp [-1]->type != STACK_VTYPE && (m_class_get_parent (ctor_method->klass) == mono_defaults.multicastdelegate_class)) {
 					MonoInst *target_ins, *handle_ins;
 					MonoMethod *invoke;
 					int invoke_context_used;
@@ -11631,6 +11933,8 @@ mono_ldptr:
 			MONO_EMIT_NEW_IMPLICIT_EXCEPTION (cfg);
 			cmethod = mini_get_method (cfg, method, n, NULL, generic_context);
 			CHECK_CFG_ERROR;
+			if (cfg->gshared && cmethod->is_generic && has_checked_type_params (method))
+				UNVERIFIED;
 
 			mono_class_init_internal (cmethod->klass);
 
@@ -11644,7 +11948,7 @@ mono_ldptr:
 			 */
 			if (previous_il_op == MONO_CEE_DUP && (sp > stack_start) && (next_ip + 4 < end) && ip_in_bb (cfg, cfg->cbb, next_ip) && (next_ip [0] == CEE_NEWOBJ)) {
 				MonoMethod *ctor_method = mini_get_method (cfg, method, read32 (next_ip + 1), NULL, generic_context);
-				if (ctor_method && (m_class_get_parent (ctor_method->klass) == mono_defaults.multicastdelegate_class)) {
+				if (ctor_method && sp [-1]->type != STACK_VTYPE && (m_class_get_parent (ctor_method->klass) == mono_defaults.multicastdelegate_class)) {
 					MonoInst *target_ins, *handle_ins;
 					MonoMethod *invoke;
 					int invoke_context_used;
@@ -11765,7 +12069,7 @@ mono_ldptr:
 			break;
 		case MONO_CEE_INITOBJ:
 			--sp;
-			klass = mini_get_class (method, token, generic_context);
+			klass = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (klass);
 			if (mini_class_is_reference (klass))
 				MONO_EMIT_NEW_STORE_MEMBASE_IMM (cfg, OP_STORE_MEMBASE_IMM, sp [0]->dreg, 0, 0);
@@ -11774,7 +12078,7 @@ mono_ldptr:
 			inline_costs += 1;
 			break;
 		case MONO_CEE_CONSTRAINED_:
-			constrained_class = mini_get_class (method, token, generic_context);
+			constrained_class = get_class (cfg, method, token, generic_context);
 			CHECK_TYPELOAD (constrained_class);
 			break;
 		case MONO_CEE_CPBLK:
@@ -11858,7 +12162,7 @@ mono_ldptr:
 				val = mono_type_size (type, &ialign);
 				EMIT_NEW_ICONST (cfg, ins, val);
 			} else {
-				MonoClass *klass = mini_get_class (method, token, generic_context);
+				MonoClass *klass = get_class (cfg, method, token, generic_context);
 				CHECK_TYPELOAD (klass);
 
 				if (mini_is_gsharedvt_klass (klass)) {
@@ -11879,6 +12183,8 @@ mono_ldptr:
 			GSHAREDVT_FAILURE (il_op);
 
 			--sp;
+			if (sp [0]->type != STACK_VTYPE || sp [0]->klass != mono_defaults.typed_reference_class)
+				UNVERIFIED;
 
 			// FIXME:
 			src_var = get_vreg_to_inst (cfg, sp [0]->dreg);
@@ -12027,11 +12333,13 @@ mono_ldptr:
 
 	cfg->ip = NULL;
 
+	if (!check_stack_depths (cfg->method == method ? cfg->bb_entry : start_bblock, cfg->method == method ? NULL : end_bblock) ||
+		(cfg->method == method && !check_clause_ends (cfg, header))) {
+		ip = (guchar*)header->code;
+		UNVERIFIED;
+	}
+
 	if (cfg->method == method) {
-		if (!check_stack_depths (cfg)) {
-			ip = (guchar*)header->code;
-			UNVERIFIED;
-		}
 		compute_bb_regions (cfg);
 	} else {
 		MonoBasicBlock *bb;
