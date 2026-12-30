@@ -221,6 +221,43 @@ namespace System
 			}
 		}
 
+#if FEATURE_COMINTEROP
+		static int ColorToOle(object color)
+		{
+			Type translator = color.GetType().Assembly.GetType("System.Drawing.ColorTranslator", true);
+			return (int)translator.GetMethod("ToOle", new Type[] { color.GetType() }).Invoke(null, new object[] { color });
+		}
+
+		bool SetConvertible(IConvertible obj)
+		{
+			IFormatProvider provider = System.Globalization.CultureInfo.InvariantCulture;
+			object value;
+			switch (obj.GetTypeCode())
+			{
+			case TypeCode.Empty: value = null; break;
+			case TypeCode.DBNull: value = DBNull.Value; break;
+			case TypeCode.Boolean: value = obj.ToBoolean(provider); break;
+			case TypeCode.Char: value = obj.ToChar(provider); break;
+			case TypeCode.SByte: value = obj.ToSByte(provider); break;
+			case TypeCode.Byte: value = obj.ToByte(provider); break;
+			case TypeCode.Int16: value = obj.ToInt16(provider); break;
+			case TypeCode.UInt16: value = obj.ToUInt16(provider); break;
+			case TypeCode.Int32: value = obj.ToInt32(provider); break;
+			case TypeCode.UInt32: value = obj.ToUInt32(provider); break;
+			case TypeCode.Int64: value = obj.ToInt64(provider); break;
+			case TypeCode.UInt64: value = obj.ToUInt64(provider); break;
+			case TypeCode.Single: value = obj.ToSingle(provider); break;
+			case TypeCode.Double: value = obj.ToDouble(provider); break;
+			case TypeCode.Decimal: value = obj.ToDecimal(provider); break;
+			case TypeCode.DateTime: value = obj.ToDateTime(provider); break;
+			case TypeCode.String: value = obj.ToString(provider); break;
+			default: return false;
+			}
+			SetValue(value);
+			return true;
+		}
+#endif
+
 		public void SetValue(object obj) {
 			vt = (short)VarEnum.VT_EMPTY;
 			if (obj == null)
@@ -346,7 +383,21 @@ namespace System
 				obj = ((DispatchWrapper)obj).WrappedObject;
 				pdispVal = obj == null ? IntPtr.Zero : Marshal.GetIDispatchForObject(obj);
 			}
+			else if (t == typeof (VariantWrapper))
+			{
+				throw new ArgumentException("VariantWrappers cannot be stored in Variants.");
+			}
 #endif
+			else if (t == typeof (IntPtr))
+			{
+				vt = (short)VarEnum.VT_INT;
+				llVal = (long)(IntPtr)obj;
+			}
+			else if (t == typeof (UIntPtr))
+			{
+				vt = (short)VarEnum.VT_UINT;
+				ullVal = (ulong)(UIntPtr)obj;
+			}
 			else if (t.UnderlyingSystemType.IsArray)
 			{
 				int tmp;
@@ -358,11 +409,28 @@ namespace System
 #if !FEATURE_COMINTEROP
 				throw new NotImplementedException(string.Format("Variant couldn't handle object of type {0}", obj.GetType()));
 #else
-				try 
+				bool isCom = Marshal.IsComObject(obj);
+				if (!isCom && obj is IConvertible && SetConvertible((IConvertible)obj))
+					return;
+				if (t.IsValueType && t != typeof (Guid))
+				{
+					if (t.FullName == "System.Drawing.Color")
+					{
+						vt = (short)VarEnum.VT_UI4;
+						ulVal = (uint)ColorToOle(obj);
+						return;
+					}
+					throw new ArgumentException("Value does not fall within the expected range.");
+				}
+				if (isCom || Marshal.IsTypeVisibleFromCom(t)) try
 				{
 					pdispVal = Marshal.GetIDispatchForObject(obj);
 					vt = (short)VarEnum.VT_DISPATCH;
 					return;
+				}
+				catch (InvalidComObjectException)
+				{
+					throw;
 				}
 				catch { }
 				try 

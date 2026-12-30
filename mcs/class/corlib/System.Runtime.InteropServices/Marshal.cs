@@ -474,7 +474,14 @@ namespace System.Runtime.InteropServices
 
 		public static object GetComObjectData (object obj, object key)
 		{
-			throw new NotSupportedException ("MSDN states user code should never need to call this method.");
+			if (obj == null)
+				throw new ArgumentNullException ("obj");
+			if (key == null)
+				throw new ArgumentNullException ("key");
+			if (!IsComObject (obj))
+				throw new ArgumentException ("The object must be a COM object.", "obj");
+
+			return ((__ComObject) obj).GetData (key);
 		}
 
 #if !MOBILE
@@ -1144,6 +1151,8 @@ namespace System.Runtime.InteropServices
 				throw new ArgumentException ("Value cannot be null.", "o");
 			if (!IsComObject (o))
 				throw new ArgumentException ("Value must be a Com object.", "o");
+			if (((ComInteropProxy) System.Runtime.Remoting.RemotingServices.GetRealProxy (o)).IsLastReference)
+				((__ComObject) o).ReleaseData ();
 			return ReleaseComObjectInternal (o);
 #endif
 		}
@@ -1158,7 +1167,14 @@ namespace System.Runtime.InteropServices
 
 		public static bool SetComObjectData (object obj, object key, object data)
 		{
-			throw new NotSupportedException ("MSDN states user code should never need to call this method.");
+			if (obj == null)
+				throw new ArgumentNullException ("obj");
+			if (key == null)
+				throw new ArgumentNullException ("key");
+			if (!IsComObject (obj))
+				throw new ArgumentException ("The object must be a COM object.", "obj");
+
+			return ((__ComObject) obj).SetData (key, data);
 		}
 #endif
 
@@ -1587,6 +1603,60 @@ namespace System.Runtime.InteropServices
 			throw new NotImplementedException ();
 		}
 
+		static string GetMessageForHR (int errorCode)
+		{
+			if (errorCode == __HResults.E_FAIL)
+				return Environment.GetResourceString ("Arg_COMException");
+
+			string name = null;
+			switch (unchecked ((uint) errorCode)) {
+			case 0x80070005: name = "E_ACCESSDENIED"; break;
+			case 0x8000FFFF: name = "E_UNEXPECTED"; break;
+			case 0x80020001: name = "DISP_E_UNKNOWNINTERFACE"; break;
+			case 0x80020003: name = "DISP_E_MEMBERNOTFOUND"; break;
+			case 0x80020004: name = "DISP_E_PARAMNOTFOUND"; break;
+			case 0x80020005: name = "DISP_E_TYPEMISMATCH"; break;
+			case 0x80020006: name = "DISP_E_UNKNOWNNAME"; break;
+			case 0x80020007: name = "DISP_E_NONAMEDARGS"; break;
+			case 0x80020008: name = "DISP_E_BADVARTYPE"; break;
+			case 0x80020009: name = "DISP_E_EXCEPTION"; break;
+			case 0x8002000A: name = "DISP_E_OVERFLOW"; break;
+			case 0x8002000B: name = "DISP_E_BADINDEX"; break;
+			case 0x8002000C: name = "DISP_E_UNKNOWNLCID"; break;
+			case 0x8002000D: name = "DISP_E_ARRAYISLOCKED"; break;
+			case 0x8002000F: name = "DISP_E_PARAMNOTOPTIONAL"; break;
+			case 0x80020010: name = "DISP_E_BADCALLEE"; break;
+			case 0x80020011: name = "DISP_E_NOTACOLLECTION"; break;
+			case 0x80029C4A: name = "TYPE_E_CANTLOADLIBRARY"; break;
+			case 0x8002801D: name = "TYPE_E_LIBNOTREGISTERED"; break;
+			case 0x80040111: name = "CLASS_E_CLASSNOTAVAILABLE"; break;
+			case 0x80040154: name = "REGDB_E_CLASSNOTREG"; break;
+			case 0x800401E3: name = "MK_E_UNAVAILABLE"; break;
+			case 0x80010001: name = "RPC_E_CALL_REJECTED"; break;
+			case 0x80010105: name = "RPC_E_SERVERFAULT"; break;
+			case 0x80010108: name = "RPC_E_DISCONNECTED"; break;
+			case 0x8001010A: name = "RPC_E_SERVERCALL_RETRYLATER"; break;
+			}
+
+			string code = "Exception from HRESULT: 0x" + errorCode.ToString ("X8", System.Globalization.CultureInfo.InvariantCulture);
+			if (name != null)
+				code += " (" + name + ")";
+#if FEATURE_COMINTEROP
+			if (Environment.IsRunningOnWindows) {
+				var buffer = new StringBuilder (512);
+				// FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_FROM_SYSTEM
+				if (FormatMessage (0x1200, IntPtr.Zero, errorCode, 0, buffer, buffer.Capacity, IntPtr.Zero) != 0)
+					return buffer.ToString ().TrimEnd () + " (" + code + ")";
+			}
+#endif
+			return code;
+		}
+
+#if FEATURE_COMINTEROP
+		[DllImport ("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "FormatMessageW")]
+		static extern int FormatMessage (int flags, IntPtr source, int messageId, int languageId, StringBuilder buffer, int size, IntPtr arguments);
+#endif
+
 		private static Exception ConvertHrToException (int errorCode)
 		{
 			const int MSEE_E_APPDOMAINUNLOADED = unchecked ((int)0x80131014L);
@@ -1786,6 +1856,8 @@ namespace System.Runtime.InteropServices
 					return new ThreadInterruptedException ();
 				case COR_E_THREADSTATE:
 					return new ThreadStateException ();
+				case __HResults.COR_E_UNAUTHORIZEDACCESS:
+					return new UnauthorizedAccessException (GetMessageForHR (errorCode));
 //				case COR_E_THREADSTOP:
 //					ThreadStopException does not exist
 //					return new System.Threading.ThreadStopException ();
@@ -1803,7 +1875,7 @@ namespace System.Runtime.InteropServices
 //					return new VTableCallsNotSupportedException ();
 			}
 			if (errorCode < 0)
-				return new COMException ("", errorCode);
+				return new COMException (GetMessageForHR (errorCode), errorCode);
 			return null;
 		}
 
@@ -2253,6 +2325,14 @@ namespace System.Runtime.InteropServices
 			arg = GetObjectForNativeVariant((IntPtr)varg);
 			if (arg is DBNull && t.IsClass)
 				return null;
+			if (t == typeof (DateTime)) {
+				if (arg == null)
+					return default (DateTime);
+				if (arg is bool)
+					return DateTime.FromOADate ((bool) arg ? -1 : 0);
+				if (arg.GetType ().IsPrimitive || arg is decimal)
+					return DateTime.FromOADate (Convert.ToDouble (arg));
+			}
 			if (!t.IsInstanceOfType(arg))
 				arg = Convert.ChangeType(arg, t);
 			return arg;

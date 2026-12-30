@@ -66,6 +66,40 @@ namespace System
 		// keep a reference to the proxy so it doesn't get garbage collected before the RCW
 		ComInteropProxy proxy;
 
+		// Marshal.SetComObjectData
+		Hashtable data;
+
+		internal object GetData (object key)
+		{
+			lock (this)
+				return data == null ? null : data [key];
+		}
+
+		internal bool SetData (object key, object value)
+		{
+			lock (this) {
+				if (data == null)
+					data = new Hashtable ();
+				if (data [key] != null)
+					return false;
+				data [key] = value;
+				return true;
+			}
+		}
+
+		internal void ReleaseData ()
+		{
+			Hashtable old;
+			lock (this) {
+				old = data;
+				data = null;
+			}
+			if (old == null)
+				return;
+			foreach (object value in old.Values)
+				(value as IDisposable)?.Dispose ();
+		}
+
 		[MethodImplAttribute (MethodImplOptions.InternalCall)]
 		internal static extern __ComObject CreateRCW (Type t);
 
@@ -74,7 +108,7 @@ namespace System
 
 		~__ComObject ()
 		{	
-			if (hash_table != IntPtr.Zero) {
+			if (iunknown != IntPtr.Zero) {
 				if (synchronization_context != null) {
 					try {
 						synchronization_context.Post ((state) => ReleaseInterfaces (), this);
