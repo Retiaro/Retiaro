@@ -19,9 +19,11 @@ namespace System.Data.SqlClient.SNI
     {
         internal const string DefaultPipePath = @"sql\query"; // e.g. \\HOSTNAME\pipe\sql\query
         private const int MAX_PIPE_INSTANCES = 255;
+        private const int ERROR_BROKEN_PIPE = 109;
 
         private readonly string _targetServer;
         private readonly object _callbackObject;
+        private readonly SNIProviders _provider;
         
         private Stream _stream;
         private NamedPipeClientStream _pipeStream;
@@ -35,9 +37,10 @@ namespace System.Data.SqlClient.SNI
         private int _bufferSize = TdsEnums.DEFAULT_LOGIN_PACKET_SIZE;
         private readonly Guid _connectionId = Guid.NewGuid();
 
-        public SNINpHandle(string serverName, string pipeName, long timerExpire, object callbackObject)
+        public SNINpHandle(string serverName, string pipeName, long timerExpire, object callbackObject, SNIProviders provider = SNIProviders.NP_PROV, string targetServer = null)
         {
-            _targetServer = serverName;
+            _targetServer = targetServer ?? serverName;
+            _provider = provider;
             _callbackObject = callbackObject;
 
             try
@@ -63,20 +66,26 @@ namespace System.Data.SqlClient.SNI
             }
             catch(TimeoutException te)
             {
-                SNICommon.ReportSNIError(SNIProviders.NP_PROV, SNICommon.ConnOpenFailedError, te);
+                SNICommon.ReportSNIError(_provider, SNICommon.ConnOpenFailedError, te);
                 _status = TdsEnums.SNI_ERROR;
                 return;
             }
             catch(IOException ioe)
             {
-                SNICommon.ReportSNIError(SNIProviders.NP_PROV, SNICommon.ConnOpenFailedError, ioe);
+                SNICommon.ReportSNIError(_provider, SNICommon.ConnOpenFailedError, ioe);
+                _status = TdsEnums.SNI_ERROR;
+                return;
+            }
+            catch(UnauthorizedAccessException uae)
+            {
+                SNICommon.ReportSNIError(_provider, SNICommon.ConnOpenFailedError, uae);
                 _status = TdsEnums.SNI_ERROR;
                 return;
             }
 
             if (!_pipeStream.IsConnected || !_pipeStream.CanWrite || !_pipeStream.CanRead)
             {
-                SNICommon.ReportSNIError(SNIProviders.NP_PROV, 0, SNICommon.ConnOpenFailedError, string.Empty);
+                SNICommon.ReportSNIError(_provider, 0, SNICommon.ConnOpenFailedError, string.Empty);
                 _status = TdsEnums.SNI_ERROR;
                 return;
             }
@@ -155,7 +164,7 @@ namespace System.Data.SqlClient.SNI
 
                     if (packet.Length == 0)
                     {
-                        var e = new Win32Exception();
+                        var e = new Win32Exception(ERROR_BROKEN_PIPE);
                         return ReportErrorAndReleasePacket(packet, (uint)e.NativeErrorCode, 0, e.Message);
                     }
                 }
@@ -214,7 +223,7 @@ namespace System.Data.SqlClient.SNI
         public override uint SendAsync(SNIPacket packet, bool disposePacketAfterSendAsync, SNIAsyncCallback callback = null)
         {
             SNIAsyncCallback cb = callback ?? _sendCallback;
-            packet.WriteToStreamAsync(_stream, cb, SNIProviders.NP_PROV, disposePacketAfterSendAsync);
+            packet.WriteToStreamAsync(_stream, cb, _provider, disposePacketAfterSendAsync);
             return TdsEnums.SNI_SUCCESS_IO_PENDING;
         }
 
@@ -235,11 +244,11 @@ namespace System.Data.SqlClient.SNI
             }
             catch (AuthenticationException aue)
             {
-                return SNICommon.ReportSNIError(SNIProviders.NP_PROV, SNICommon.InternalExceptionError, aue);
+                return SNICommon.ReportSNIError(_provider, SNICommon.InternalExceptionError, aue);
             }
             catch (InvalidOperationException ioe)
             {
-                return SNICommon.ReportSNIError(SNIProviders.NP_PROV, SNICommon.InternalExceptionError, ioe);
+                return SNICommon.ReportSNIError(_provider, SNICommon.InternalExceptionError, ioe);
             }
 
             _stream = _sslStream;
@@ -289,7 +298,7 @@ namespace System.Data.SqlClient.SNI
             {
                 packet.Release();
             }
-            return SNICommon.ReportSNIError(SNIProviders.NP_PROV, SNICommon.InternalExceptionError, sniException);
+            return SNICommon.ReportSNIError(_provider, SNICommon.InternalExceptionError, sniException);
         }
 
         private uint ReportErrorAndReleasePacket(SNIPacket packet, uint nativeError, uint sniError, string errorMessage)
@@ -298,7 +307,7 @@ namespace System.Data.SqlClient.SNI
             {
                 packet.Release();
             }
-            return SNICommon.ReportSNIError(SNIProviders.NP_PROV, nativeError, sniError, errorMessage);
+            return SNICommon.ReportSNIError(_provider, nativeError, sniError, errorMessage);
         }
 
 #if DEBUG

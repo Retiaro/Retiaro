@@ -30,6 +30,8 @@
 using System;
 using System.Data;
 using System.Data.SqlClient;
+using System.IO.Pipes;
+using System.Threading.Tasks;
 
 using NUnit.Framework;
 
@@ -1185,9 +1187,9 @@ namespace MonoTests.System.Data.SqlClient
 			}
 		}
 
-		static SqlException OpenError (string dataSource)
+		static SqlException OpenError (string dataSource, int timeout = 2)
 		{
-			using (var cn = new SqlConnection ("Integrated Security=true;Pooling=false;Connect Timeout=2;ConnectRetryCount=0;Data Source=" + dataSource)) {
+			using (var cn = new SqlConnection ("Integrated Security=true;Pooling=false;ConnectRetryCount=0;Connect Timeout=" + timeout + ";Data Source=" + dataSource)) {
 				try {
 					cn.Open ();
 				} catch (SqlException ex) {
@@ -1198,10 +1200,61 @@ namespace MonoTests.System.Data.SqlClient
 			return null;
 		}
 
+		static void WindowsOnly ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("Shared memory is a protocol of Windows.");
+		}
+
 		// Name of an instance that does not exist
 		static string NewInstance ()
 		{
 			return "T" + Guid.NewGuid ().ToString ("N").Substring (0, 12);
+		}
+
+		[Test]
+		public void Open_LocalInstance_UsesSharedMemory ()
+		{
+			WindowsOnly ();
+			foreach (string server in new [] { ".", "(local)", "localhost", Environment.MachineName, "lpc:.", "LPC:(local)", "lpc:" + Environment.MachineName }) {
+				string instance = NewInstance ();
+				using (var pipe = new NamedPipeServerStream ("SQLLocal\\" + instance, PipeDirection.InOut, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous, 4096, 4096)) {
+					var received = new byte [4096];
+					var listener = Task.Run (() => {
+						pipe.WaitForConnection ();
+						pipe.Read (received, 0, received.Length);
+						pipe.Dispose ();
+					});
+					SqlException ex = OpenError (server + "\\" + instance, 30);
+					Assert.IsTrue (listener.Wait (5000), server + " #1");
+					Assert.AreEqual (0x12, received [0], server + " #2: pre-login packet");
+					Assert.AreEqual (109, ex.Number, server + " #3: the pipe is closed");
+				}
+			}
+		}
+
+		[Test]
+		public void Open_SharedMemory_MissingInstance ()
+		{
+			WindowsOnly ();
+			SqlException ex = OpenError ("lpc:.\\" + NewInstance ());
+			Assert.AreEqual (2, ex.Number, "#1");
+			Assert.AreEqual (20, ex.Class, "#2");
+		}
+
+		[Test]
+		public void Open_SharedMemory_RemoteServer ()
+		{
+			SqlException ex = OpenError ("lpc:" + NewInstance () + "\\" + NewInstance ());
+			Assert.AreEqual (87, ex.Number, "#1");
+			Assert.AreEqual (20, ex.Class, "#2");
+		}
+
+		[Test]
+		public void Open_SharedMemory_MultiSubnetFailover ()
+		{
+			using (var cn = new SqlConnection ("Integrated Security=true;Pooling=false;Connect Timeout=2;MultiSubnetFailover=true;Data Source=lpc:.\\" + NewInstance ()))
+				Assert.Throws<ArgumentException> (() => cn.Open ());
 		}
 
 		[Test]

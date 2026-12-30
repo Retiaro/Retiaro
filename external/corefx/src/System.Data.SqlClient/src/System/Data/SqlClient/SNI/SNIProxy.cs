@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.IO;
@@ -290,8 +291,13 @@ namespace System.Data.SqlClient.SNI
             SNIHandle sniHandle = null;
             switch (details.ConnectionProtocol)
             {
+                case DataSource.Protocol.None: // shared memory for a local server, then tcp
+                    sniHandle = CreateLocalHandle(details, timerExpire, callbackObject, parallel);
+                    break;
+                case DataSource.Protocol.LPC:
+                    sniHandle = CreateSharedMemoryHandle(details, timerExpire, callbackObject, parallel);
+                    break;
                 case DataSource.Protocol.Admin:
-                case DataSource.Protocol.None: // default to using tcp if no protocol is provided
                 case DataSource.Protocol.TCP:
                     sniHandle = CreateTcpHandle(details, timerExpire, callbackObject, parallel);
                     break;
@@ -367,6 +373,66 @@ namespace System.Data.SqlClient.SNI
             }
             return Encoding.UTF8.GetBytes(serverSpn);
         }
+
+        /// <summary>
+        /// Connects to a server given without a protocol: a local server is tried through shared memory, then through TCP
+        /// </summary>
+        private SNIHandle CreateLocalHandle(DataSource details, long timerExpire, object callbackObject, bool parallel)
+        {
+            if (details.IsLocalServer && !parallel)
+            {
+                SNIHandle sniHandle = CreateSharedMemoryHandle(details, timerExpire, callbackObject, parallel);
+                if (sniHandle != null)
+                {
+                    if (sniHandle.Status == TdsEnums.SNI_SUCCESS)
+                    {
+                        return sniHandle;
+                    }
+                    sniHandle.Dispose();
+                }
+            }
+            return CreateTcpHandle(details, timerExpire, callbackObject, parallel);
+        }
+
+        /// <summary>
+        /// Creates a handle for the shared memory protocol: since SQL Server 2005, a named pipe that only accepts local clients
+        /// </summary>
+        private SNINpHandle CreateSharedMemoryHandle(DataSource details, long timerExpire, object callbackObject, bool parallel)
+        {
+            if (parallel)
+            {
+                SNICommon.ReportSNIError(SNIProviders.SM_PROV, 0, SNICommon.MultiSubnetFailoverWithNonTcpProtocol, string.Empty);
+                return null;
+            }
+
+            if (!details.IsLocalServer)
+            {
+                SNICommon.ReportSNIError(SNIProviders.INVALID_PROV, ERROR_INVALID_PARAMETER, SNICommon.SharedMemoryToRemoteServerError, string.Empty);
+                return null;
+            }
+
+            if (Path.DirectorySeparatorChar != '\\')
+            {
+                SNICommon.ReportSNIError(SNIProviders.SM_PROV, 0, SNICommon.ProtocolNotSupportedError, string.Empty);
+                return null;
+            }
+
+            // NamedPipeClientStream waits for a missing pipe until the timeout expires
+            if (!WaitNamedPipe(@"\\.\pipe\" + details.SharedMemoryPipeName, 1) && Marshal.GetLastWin32Error() == ERROR_FILE_NOT_FOUND)
+            {
+                SNICommon.ReportSNIError(SNIProviders.SM_PROV, ERROR_FILE_NOT_FOUND, SNICommon.ConnOpenFailedError, string.Empty);
+                return null;
+            }
+
+            return new SNINpHandle(".", details.SharedMemoryPipeName, timerExpire, callbackObject, SNIProviders.SM_PROV, details.ServerName);
+        }
+
+        private const int ERROR_FILE_NOT_FOUND = 2;
+        private const int ERROR_INVALID_PARAMETER = 87;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool WaitNamedPipe(string name, int timeout);
 
         /// <summary>
         /// Creates an SNITCPHandle object
@@ -538,7 +604,7 @@ namespace System.Data.SqlClient.SNI
         private const string NamedPipeInstanceNameHeader = "mssql$";
         private const string DefaultPipeName = "sql\\query";
 
-        internal enum Protocol { TCP, NP, None, Admin };
+        internal enum Protocol { TCP, NP, None, Admin, LPC };
 
         internal Protocol ConnectionProtocol = Protocol.None;
 
@@ -573,6 +639,10 @@ namespace System.Data.SqlClient.SNI
         internal bool IsBadDataSource { get; private set; } = false;
 
         internal bool IsSsrpRequired { get; private set; } = false;
+
+        internal bool IsLocalServer { get; private set; } = false;
+
+        internal string SharedMemoryPipeName => @"SQLLocal\" + (InstanceName ?? DefaultSqlServerInstanceName);
 
         private DataSource(string dataSource)
         {
@@ -615,6 +685,9 @@ namespace System.Data.SqlClient.SNI
                         break;
                     case TdsEnums.NP:
                         ConnectionProtocol = DataSource.Protocol.NP;
+                        break;
+                    case TdsEnums.LPC:
+                        ConnectionProtocol = DataSource.Protocol.LPC;
                         break;
                     case TdsEnums.ADMIN:
                         ConnectionProtocol = DataSource.Protocol.Admin;
@@ -687,8 +760,13 @@ namespace System.Data.SqlClient.SNI
             // If Server name is empty or localhost, then use "localhost"
             if (string.IsNullOrEmpty(ServerName) || IsLocalHost(ServerName))
             {
+                IsLocalServer = true;
                 ServerName = ConnectionProtocol == DataSource.Protocol.Admin ?
                     Environment.MachineName : DefaultHostName;
+            }
+            else if (ServerName.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase))
+            {
+                IsLocalServer = true;
             }
         }
 
@@ -750,7 +828,7 @@ namespace System.Data.SqlClient.SNI
                 // This means that there will not be any part separated by comma. 
                 InstanceName = tokensByCommaAndSlash[1].Trim();
 
-                if (string.IsNullOrWhiteSpace(InstanceName))
+                if (string.IsNullOrWhiteSpace(InstanceName) || string.IsNullOrEmpty(ServerName))
                 {
                     ReportSNIError(SNIProviders.INVALID_PROV);
                     return false;
