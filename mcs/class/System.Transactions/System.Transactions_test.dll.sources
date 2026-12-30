@@ -1,4 +1,5 @@
 IntResourceManager.cs
 AsyncTest.cs
 TransactionScopeTest.cs
+DependentTransactionTest.cs
 EnlistTest.cs

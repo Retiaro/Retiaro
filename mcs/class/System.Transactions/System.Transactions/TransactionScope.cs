@@ -286,7 +286,7 @@ namespace System.Transactions
 				variedTransaction.CommitInternal();
 				transaction.CommitInternal();
 			} else {
-				if (Transaction.CurrentInternal == oldTransaction && oldTransaction != null)
+				if (oldTransaction != null && ReferenceEquals (transaction, oldTransaction))
 					oldTransaction.Scope = parentScope;
 
 				Transaction.CurrentInternal = oldTransaction;

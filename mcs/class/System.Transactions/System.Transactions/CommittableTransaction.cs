@@ -26,7 +26,7 @@ namespace System.Transactions
 		IAsyncResult asyncResult;
 
 		public CommittableTransaction ()
-			: this (new TransactionOptions ())
+			: this (TransactionManager.DefaultTimeout)
 		{
 		}
 
@@ -43,9 +43,20 @@ namespace System.Transactions
 			this.options = options;
 		}
 
+		internal override void EnsureNotComplete ()
+		{
+			if (IsCommitCalled)
+				throw new InvalidOperationException (AlreadyComplete);
+		}
+
+		internal override TimeSpan CommitTimeout {
+			get { return options.Timeout; }
+		}
+
 		public IAsyncResult BeginCommit (AsyncCallback asyncCallback,
 			object asyncState)
 		{
+			EnsureNotDisposed ();
 			this.callback = asyncCallback;
 			this.user_defined_state = asyncState;
 
@@ -74,6 +85,7 @@ namespace System.Transactions
 
 		public void Commit ()
 		{
+			EnsureNotDisposed ();
 			CommitInternal ();
 		}
 		

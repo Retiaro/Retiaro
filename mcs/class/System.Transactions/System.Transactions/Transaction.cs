@@ -11,6 +11,7 @@
 
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Security.Permissions;
 using System.Runtime.Serialization;
 using System.Threading;
@@ -23,12 +24,20 @@ namespace System.Transactions
 		[ThreadStatic]
 		static Transaction ambient;
 
-		Transaction internalTransaction;
+		// Clones and dependent clones share the state of the transaction they come from.
+		readonly Transaction root;
 
 		IsolationLevel level;
 		TransactionInformation info;
 
-		ArrayList dependents = new ArrayList ();
+		/* Protects the state of the root, which its clones use from other threads */
+		readonly object stateLock = new object ();
+
+		/* Dependent clones that are not complete yet */
+		int blockingDependents;
+		int abortingDependents;
+		bool closed;
+		readonly Stopwatch age = Stopwatch.StartNew ();
 
 		/* Volatile enlistments */
 		List <IEnlistmentNotification> volatiles;
@@ -48,31 +57,42 @@ namespace System.Transactions
 		bool committing;
 		bool committed = false;
 		bool aborted = false;
+		bool decided;
+		bool completedRaised;
+		bool disposed;
 		TransactionScope scope = null;
 
 		Exception innerException;
+
+		const string InvalidState = "The operation is not valid for the state of the transaction.";
+		internal const string AlreadyComplete = "DependentTransaction.Complete or CommittableTransaction.Commit has already been called for this transaction.";
+
 		Guid tag = Guid.NewGuid ();
 
 		internal List <IEnlistmentNotification> Volatiles {
 			get {
-				if (volatiles == null)
-					volatiles = new List <IEnlistmentNotification> ();
-				return volatiles;
+				if (root.volatiles == null)
+					root.volatiles = new List <IEnlistmentNotification> ();
+				return root.volatiles;
 			}
 		}
 
 		internal List <ISinglePhaseNotification> Durables {
 			get {
-				if (durables == null)
-					durables = new List <ISinglePhaseNotification> ();
-				return durables;
+				if (root.durables == null)
+					root.durables = new List <ISinglePhaseNotification> ();
+				return root.durables;
 			}
 		}
 
-		internal IPromotableSinglePhaseNotification Pspe { get { return pspe; } }
+		internal IPromotableSinglePhaseNotification Pspe {
+			get { return root.pspe; }
+			private set { root.pspe = value; }
+		}
 
 		internal Transaction (IsolationLevel isolationLevel)
 		{
+			root = this;
 			info = new TransactionInformation ();
 			level = isolationLevel;
 		}
@@ -81,12 +101,7 @@ namespace System.Transactions
 		{
 			level = other.level;
 			info = other.info;
-			dependents = other.dependents;
-			volatiles = other.Volatiles;
-			durables = other.Durables;
-			pspe = other.Pspe;
-			TransactionCompletedInternal = other.TransactionCompletedInternal;
-			internalTransaction = other;
+			root = other.root;
 		}
 
 		[MonoTODO]
@@ -96,27 +111,28 @@ namespace System.Transactions
 			throw new NotImplementedException ();
 		}
 
-		internal event TransactionCompletedEventHandler TransactionCompletedInternal;
+		TransactionCompletedEventHandler completedHandlers;
 
-		// Transaction B was cloned from transaction A. Add event handlers to A
-		// when they are added to B. This will not work when new handlers are added to A
-		// as A has no reference to B.
 		public event TransactionCompletedEventHandler TransactionCompleted
 		{
 			add
 			{
-				if (this.internalTransaction != null)
-					this.internalTransaction.TransactionCompleted += value;
-
-				TransactionCompletedInternal += value;
+				EnsureNotDisposed ();
+				lock (StateLock) {
+					if (!root.completedRaised) {
+						root.completedHandlers += value;
+						return;
+					}
+				}
+				if (value != null)
+					value (this, new TransactionEventArgs (new Transaction (root)));
 			}
 
 			remove
 			{
-				if (this.internalTransaction != null)
-					this.internalTransaction.TransactionCompleted -= value;
-
-				TransactionCompletedInternal -= value;
+				EnsureNotDisposed ();
+				lock (StateLock)
+					root.completedHandlers -= value;
 			}
 		}
 
@@ -138,6 +154,7 @@ namespace System.Transactions
 
 		public IsolationLevel IsolationLevel {
 			get { 
+				EnsureNotDisposed ();
 				EnsureIncompleteCurrentScope ();
 				return level; 
 			}
@@ -145,6 +162,7 @@ namespace System.Transactions
 
 		public TransactionInformation TransactionInformation {
 			get { 
+				EnsureNotDisposed ();
 				EnsureIncompleteCurrentScope ();
 				return info; 
 			}
@@ -152,23 +170,117 @@ namespace System.Transactions
 
 		public Transaction Clone ()
 		{
+			EnsureNotDisposed ();
+			EnsureNotComplete ();
 			return new Transaction (this);
 		}
 
 		public void Dispose ()
 		{
-			if (TransactionInformation.Status == TransactionStatus.Active)
-				Rollback();
+			if (disposed)
+				return;
+			disposed = true;
+			// the transaction goes on without its clones
+			if (ReferenceEquals (root, this) && info.Status == TransactionStatus.Active) {
+				EnsureIncompleteCurrentScope ();
+				Rollback (null, null);
+			}
 		}
 
-		[MonoTODO]
 		public DependentTransaction DependentClone (
 			DependentCloneOption cloneOption)
 		{
-			DependentTransaction d = 
-				new DependentTransaction (this, cloneOption);
-			dependents.Add (d);
-			return d;
+			if (cloneOption != DependentCloneOption.BlockCommitUntilComplete &&
+				cloneOption != DependentCloneOption.RollbackIfNotComplete)
+				throw new ArgumentOutOfRangeException ("cloneOption");
+
+			EnsureNotDisposed ();
+			EnsureIncompleteCurrentScope ();
+			EnsureNotComplete ();
+			root.CheckAborted ();
+			root.AddDependent (cloneOption);
+			return new DependentTransaction (this, cloneOption);
+		}
+
+		internal object StateLock {
+			get { return root.stateLock; }
+		}
+
+		internal void EnsureNotDisposed ()
+		{
+			if (disposed)
+				throw new ObjectDisposedException ("Transaction");
+		}
+
+		internal bool IsCommitCalled {
+			get { return committing || committed; }
+		}
+
+		void EnsureCanEnlist ()
+		{
+			if (root.aborted || root.committed || root.decided)
+				throw new TransactionException (InvalidState);
+		}
+
+		internal virtual void EnsureNotComplete ()
+		{
+		}
+
+		void AddDependent (DependentCloneOption option)
+		{
+			lock (stateLock) {
+				if (closed)
+					throw new InvalidOperationException (AlreadyComplete);
+				if (option == DependentCloneOption.BlockCommitUntilComplete)
+					blockingDependents++;
+				else
+					abortingDependents++;
+			}
+		}
+
+		internal void DependentCompleted (DependentCloneOption option)
+		{
+			lock (StateLock) {
+				if (option == DependentCloneOption.BlockCommitUntilComplete)
+					root.blockingDependents--;
+				else
+					root.abortingDependents--;
+				Monitor.PulseAll (StateLock);
+			}
+		}
+
+		// The time after which a commit stops waiting for the dependent clones,
+		// counted from the creation of the transaction.
+		internal virtual TimeSpan CommitTimeout {
+			get { return Scope != null ? Scope.Timeout : TransactionManager.DefaultTimeout; }
+		}
+
+		void WaitForDependents ()
+		{
+			bool incomplete = false;
+			bool late = false;
+			TimeSpan timeout = CommitTimeout;
+			if (timeout == TimeSpan.Zero || timeout > TransactionManager.MaximumTimeout)
+				timeout = TransactionManager.MaximumTimeout;
+
+			lock (stateLock) {
+				while (true) {
+					incomplete = abortingDependents > 0;
+					if (incomplete || blockingDependents == 0 || Aborted)
+						break;
+					TimeSpan left = timeout - age.Elapsed;
+					late = left <= TimeSpan.Zero;
+					if (late)
+						break;
+					Monitor.Wait (stateLock, left);
+				}
+				closed = true;
+			}
+
+			if (late)
+				Rollback (new TimeoutException ("Transaction Timeout"), null);
+			else if (incomplete)
+				Rollback (null, null);
 		}
 
 		[MonoTODO ("Only SinglePhase commit supported for durable resource managers.")]
@@ -186,14 +298,19 @@ namespace System.Transactions
 			ISinglePhaseNotification singlePhaseNotification,
 			EnlistmentOptions enlistmentOptions)
 		{
+			EnsureNotDisposed ();
 			EnsureIncompleteCurrentScope ();
-			if (pspe != null || Durables.Count > 0)
-				throw new NotImplementedException ("DTC unsupported, multiple durable resource managers aren't supported.");
+			EnsureNotComplete ();
+			lock (StateLock) {
+				EnsureCanEnlist ();
+				if (Pspe != null || Durables.Count > 0)
+					throw new NotImplementedException ("DTC unsupported, multiple durable resource managers aren't supported.");
 
-			if (enlistmentOptions != EnlistmentOptions.None)
-				throw new NotImplementedException ("EnlistmentOptions other than None aren't supported");
+				if (enlistmentOptions != EnlistmentOptions.None)
+					throw new NotImplementedException ("EnlistmentOptions other than None aren't supported");
 
-			Durables.Add (singlePhaseNotification);
+				Durables.Add (singlePhaseNotification);
+			}
 
 			/* FIXME: Enlistment ?? */
 			return new Enlistment ();
@@ -202,15 +319,20 @@ namespace System.Transactions
 		public bool EnlistPromotableSinglePhase (
 			IPromotableSinglePhaseNotification promotableSinglePhaseNotification)
 		{
+			EnsureNotDisposed ();
 			EnsureIncompleteCurrentScope ();
 
 			// The specs aren't entirely clear on whether we can have volatile RMs along with a PSPE, but
 			// I'm assuming that yes based on: http://social.msdn.microsoft.com/Forums/br/windowstransactionsprogramming/thread/3df6d4d3-0d82-47c4-951a-cd31140950b3
-			if (pspe != null || Durables.Count > 0)
-				return false;
+			EnsureNotComplete ();
+			lock (StateLock) {
+				EnsureCanEnlist ();
+				if (Pspe != null || Durables.Count > 0)
+					return false;
 
-			pspe = promotableSinglePhaseNotification;
-			pspe.Initialize();
+				Pspe = promotableSinglePhaseNotification;
+			}
+			promotableSinglePhaseNotification.Initialize ();
 
 			return true;
 		}
@@ -256,9 +378,14 @@ namespace System.Transactions
 			IEnlistmentNotification notification,
 			EnlistmentOptions options)
 		{
+			EnsureNotDisposed ();
 			EnsureIncompleteCurrentScope (); 
+			EnsureNotComplete ();
 			/* FIXME: Handle options.EnlistDuringPrepareRequired */
-			Volatiles.Add (notification);
+			lock (StateLock) {
+				EnsureCanEnlist ();
+				Volatiles.Add (notification);
+			}
 
 			/* FIXME: Enlistment.. ? */
 			return new Enlistment ();
@@ -280,7 +407,6 @@ namespace System.Transactions
 			return Equals (obj as Transaction);
 		}
 
-		// FIXME: Check whether this is correct (currently, GetHashCode() uses 'dependents' but this doesn't)
 		private bool Equals (Transaction t)
 		{
 			if (ReferenceEquals (t, this))
@@ -305,7 +431,7 @@ namespace System.Transactions
 
 		public override int GetHashCode ()
 		{
-			return (int) level ^ info.GetHashCode () ^ dependents.GetHashCode ();
+			return (int) level ^ info.GetHashCode ();
 		}
 
 		public void Rollback ()
@@ -315,25 +441,40 @@ namespace System.Transactions
 
 		public void Rollback (Exception e)
 		{
+			EnsureNotDisposed ();
 			EnsureIncompleteCurrentScope ();
 			Rollback (e, null);
 		}
 
 		internal void Rollback (Exception ex, object abortingEnlisted)
 		{
-			if (aborted)
-			{
-				FireCompleted ();
+			if (!ReferenceEquals (root, this)) {
+				root.Rollback (ex, abortingEnlisted);
 				return;
 			}
 
-			/* See test ExplicitTransaction7 */
-			if (info.Status == TransactionStatus.Committed)
-				throw new TransactionException ("Transaction has already been committed. Cannot accept any new work.");
+			bool first;
+			lock (stateLock) {
+				/* See test ExplicitTransaction7 */
+				if (committed || decided)
+					throw new TransactionException (InvalidState);
 
-			// Save thrown exception as 'reason' of transaction's abort.
-			innerException = ex;
+				first = !aborted;
+				if (first) {
+					// Save thrown exception as 'reason' of transaction's abort.
+					innerException = ex;
+					Aborted = true;
+				}
+			}
 
+			if (first)
+				RollbackEnlistments (abortingEnlisted);
+
+			FireCompleted ();
+		}
+
+		void RollbackEnlistments (object abortingEnlisted)
+		{
 			SinglePhaseEnlistment e = new SinglePhaseEnlistment();
 			foreach (IEnlistmentNotification prep in Volatiles)
 				if (prep != abortingEnlisted)
@@ -345,18 +486,18 @@ namespace System.Transactions
 
 			if (pspe != null && pspe != abortingEnlisted)
 				pspe.Rollback (e);
-
-			Aborted = true;
-
-			FireCompleted ();
 		}
 
 		bool Aborted {
 			get { return aborted; }
 			set {
-				aborted = value;
-				if (aborted)
-					info.Status = TransactionStatus.Aborted;
+				lock (stateLock) {
+					aborted = value;
+					if (aborted) {
+						info.Status = TransactionStatus.Aborted;
+						Monitor.PulseAll (stateLock);
+					}
+				}
 			}
 		}
 		
@@ -368,7 +509,7 @@ namespace System.Transactions
 		protected IAsyncResult BeginCommitInternal (AsyncCallback callback)
 		{
 			if (committed || committing)
-				throw new InvalidOperationException ("Commit has already been called for this transaction.");
+				throw new InvalidOperationException (AlreadyComplete);
 
 			this.committing = true;
 
@@ -384,8 +525,9 @@ namespace System.Transactions
 		internal void CommitInternal ()
 		{
 			if (committed || committing)
-				throw new InvalidOperationException ("Commit has already been called for this transaction.");
+				throw new InvalidOperationException (AlreadyComplete);
 
+			CheckAborted ();
 			this.committing = true;
 
 			try {
@@ -410,6 +552,10 @@ namespace System.Transactions
 				CheckAborted ();
 			}
 
+			CheckAborted ();
+			WaitForDependents ();
+			CheckAborted ();
+
 			var volatiles = Volatiles;
 			var durables = Durables;
 			if (volatiles.Count == 1 && durables.Count == 0)
@@ -433,6 +579,11 @@ namespace System.Transactions
 			if (pspe != null)
 				DoSingleCommit(pspe);
 
+			lock (stateLock) {
+				CheckAborted ();
+				decided = true;
+			}
+
 			if (volatiles.Count > 0)
 				DoCommitPhase();
 			
@@ -441,11 +592,13 @@ namespace System.Transactions
 
 		private void Complete ()
 		{
-			committing = false;
-			committed = true;
+			lock (stateLock) {
+				committing = false;
+				committed = true;
 
-			if (!aborted)
-				info.Status = TransactionStatus.Committed;
+				if (!aborted)
+					info.Status = TransactionStatus.Committed;
+			}
 
 			FireCompleted ();
 		}
@@ -456,7 +609,7 @@ namespace System.Transactions
 			CheckAborted ();
 
 			/* See test ExplicitTransaction6a */
-			if (committed)
+			if (root.committed)
 				throw new InvalidOperationException ("Commit has already been called on this transaction."); 
 
 			Scope = scope;	
@@ -490,8 +643,16 @@ namespace System.Transactions
 		void DoPreparePhase ()
 		{
 			// Call prepare on all volatile managers.
-			foreach (IEnlistmentNotification enlist in Volatiles)
+			// A manager can enlist another one while it prepares.
+			for (int i = 0; ; i++)
 			{
+				IEnlistmentNotification enlist;
+				lock (stateLock) {
+					if (i == Volatiles.Count)
+						break;
+					enlist = Volatiles [i];
+				}
+
 				PreparingEnlistment pe = new PreparingEnlistment (this, enlist);
 				ThreadPool.QueueUserWorkItem (new WaitCallback(PrepareCallbackWrapper), pe);
 
@@ -555,14 +716,20 @@ namespace System.Transactions
 
 		void CheckAborted ()
 		{
-			if (aborted || (Scope != null && Scope.IsAborted))
-				throw new TransactionAbortedException ("Transaction has aborted", innerException);
+			if (root.aborted || (Scope != null && Scope.IsAborted))
+				throw new TransactionAbortedException ("The transaction has aborted.", root.innerException);
 		}
 
 		void FireCompleted ()
 		{
-			if (TransactionCompletedInternal != null)
-				TransactionCompletedInternal (this, new TransactionEventArgs(this));
+			TransactionCompletedEventHandler handlers;
+			lock (stateLock) {
+				completedRaised = true;
+				handlers = completedHandlers;
+				completedHandlers = null;
+			}
+			if (handlers != null)
+				handlers (this, new TransactionEventArgs (new Transaction (this)));
 		}
 
 		static void EnsureIncompleteCurrentScope ()
@@ -570,7 +737,7 @@ namespace System.Transactions
 			if (CurrentInternal == null)
 				return;
 			if (CurrentInternal.Scope != null && CurrentInternal.Scope.IsComplete)
-				throw new InvalidOperationException ("The current TransactionScope is already complete");
+				throw new InvalidOperationException ("The current TransactionScope is already complete.");
 		}
   }
 }
