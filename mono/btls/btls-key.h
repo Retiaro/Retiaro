@@ -34,5 +34,11 @@ mono_btls_key_assign_rsa_private_key (EVP_PKEY *pkey, uint8_t *der_data, int der
 MONO_API int
 mono_btls_key_get_bytes (EVP_PKEY *pkey, uint8_t **buffer, int *size, int include_private_bits);
 
+MONO_API int
+mono_btls_key_get_ec_private_key (EVP_PKEY *pkey, uint8_t **buffer, int *size);
+
+MONO_API EVP_PKEY *
+mono_btls_key_new_ec_private_key (EVP_PKEY *public_key, const uint8_t *data, int size);
+
 #endif /* __btls__btls_key__ */
 

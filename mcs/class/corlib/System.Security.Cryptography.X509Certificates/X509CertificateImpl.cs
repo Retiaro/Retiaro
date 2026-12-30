@@ -125,6 +125,18 @@ namespace System.Security.Cryptography.X509Certificates
 
 		public abstract X509CertificateImpl CopyWithPrivateKey (RSA privateKey);
 
+		// The private number of an elliptic curve key, or null for another kind of key.
+		public virtual byte[] GetECPrivateKey ()
+		{
+			return null;
+		}
+
+		// Returns null when the private key is not the one of the certificate.
+		public virtual X509CertificateImpl CopyWithECPrivateKey (byte[] privateKey)
+		{
+			throw new PlatformNotSupportedException ();
+		}
+
 		public abstract X509Certificate CreateCertificate ();
 
 		public sealed override bool Equals (object obj)

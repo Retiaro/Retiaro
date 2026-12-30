@@ -164,6 +164,23 @@ namespace MonoTests.System.Security.Cryptography {
 		}
 
 		// EC P-256 key and its certificate, made with OpenSSL only for this test
+		const string EcPfx =
+			"MIIEMQIBAzCCA+cGCSqGSIb3DQEHAaCCA9gEggPUMIID0DCCAnIGCSqGSIb3DQEHBqCCAmMwggJfAgEAMIICWAYJKoZIhvcNAQcB" +
+			"MFcGCSqGSIb3DQEFDTBKMCkGCSqGSIb3DQEFDDAcBAjHRgBBrnJrigICCAAwDAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEEK3h" +
+			"O7Y6ixBGBCJ7HupuzuuAggHwdVEoWDRBIxeDIM4NrdnVUzq1jw5RS1O9m+l2KUCesYSpZI4bEf8SUG8Ux5kQZgji1xbZ0Tg2PbAX" +
+			"welaGfs5TGqJzZ/ChBG7v6eNWgFDpSsGkjpP6K6nghtvcA7QmK4ExaG8ISQjqq7YWenjP0fhhmH6yBawsvvc60WCPURQ8EWB48jO" +
+			"2SI5ACCt5hD5O9hjjwlJ41vLY8ebvAlA8FX5brW8AOUtRjeF/v614htDMrvM3GurWS7mic4dZUp2XJelWypwvgELfxB1YlLSq4fY" +
+			"91Sp0pLWrwvVftYkJ0+pM/wQsYzhOc5CYCuuFGviSn97aAW3gvGIzDaiJUKiPMxxe9o7EMBCHU/htaUhSuodgOHnNlTZ5ajU9602" +
+			"RRflEu81K6xLlzzrFoHe506jVLbdewPFoqbUI8IhattVjFPo7zLEshRW7BpuhA3gYk3o10kgYyQBF+YoJVP3Gw5svWM1YV0gDPNl" +
+			"062i6nJmvEwSXYAfDOZwy2cbV+9VqeCXGr5uR6JNMVR9IIUPqmuPgITh1lEtk5U2bG/MNumKZJCdukYEQYRGJQjLyJh1Nsynfck5" +
+			"sHDQAKrrHmBQGlR1qM5o2sgBddT4EijEiXLrN0NRNlwP3UITVROcuaVQGV2pIpGMdde3rWTIc/RTocoa7HMz4jCCAVYGCSqGSIb3" +
+			"DQEHAaCCAUcEggFDMIIBPzCCATsGCyqGSIb3DQEMCgECoIHvMIHsMFcGCSqGSIb3DQEFDTBKMCkGCSqGSIb3DQEFDDAcBAjPnMSI" +
+			"iF56/gICCAAwDAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEENmfWCku9QsY9SphyvjEYwsEgZBKNdCeG0gXh/Yy90kr/4WMN5D8" +
+			"USkKeYVm+86SIDIhua1in9teTaQW3UXPvQTTp6y5icXOSVG1ZscS29N+bgnWY4ux2OJzx8P2DhYPHj1SQHgbnjicf4umJOFeHmFp" +
+			"hF7ENki20v0Sygg8JHiFH9Kv0sJ9JqkJWek2eL8WIJ+0Ifu7R4Z/dO1m2uNBIa35OKAxOjATBgkqhkiG9w0BCRQxBh4EAGUAYzAj" +
+			"BgkqhkiG9w0BCRUxFgQUuAd4cFb/6P9PQ7GSKvE0Kjs1VtQwQTAxMA0GCWCGSAFlAwQCAQUABCDJep3xZ3zUAJGgViL1CbMfaW0U" +
+			"tdH+60ZDAXwf0KbqBAQIgm1SFDAZy+kCAggA";
+
 		[Test]
 		public void RSACng_SignatureFormatter ()
 		{
@@ -185,6 +202,25 @@ namespace MonoTests.System.Security.Cryptography {
 				signature [5] ^= 1;
 				hash [0] ^= 1;
 				Assert.IsFalse (deformatter.VerifySignature (hash, signature), "other hash");
+			}
+		}
+
+		[Test]
+		public void Certificate_ECDsaKey ()
+		{
+			var cert = new X509Certificate2 (Convert.FromBase64String (EcPfx), "mot", X509KeyStorageFlags.Exportable);
+			using (var key = cert.GetECDsaPrivateKey ())
+			using (var publicKey = cert.GetECDsaPublicKey ())
+			using (var otherKey = new ECDsaCng (256)) {
+				var signature = key.SignData (sample, HashAlgorithmName.SHA256);
+				Assert.IsTrue (publicKey.VerifyData (sample, signature, HashAlgorithmName.SHA256), "right");
+				Assert.IsFalse (publicKey.VerifyData (new byte [6], signature, HashAlgorithmName.SHA256), "other data");
+				Assert.IsNull (cert.GetRSAPrivateKey (), "RSA");
+
+				var publicOnly = new X509Certificate2 (cert.RawData);
+				Assert.IsNull (publicOnly.GetECDsaPrivateKey (), "no private key");
+				Assert.IsTrue (publicOnly.CopyWithPrivateKey (key).HasPrivateKey, "CopyWithPrivateKey");
+				Assert.Throws<ArgumentException> (() => publicOnly.CopyWithPrivateKey (otherKey), "other key");
 			}
 		}
 

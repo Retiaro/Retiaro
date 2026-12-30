@@ -76,6 +76,12 @@ namespace Mono.Btls
 		[DllImport (BTLS_DYLIB, CallingConvention = CallingConvention.Cdecl)]
 		extern static int mono_btls_key_assign_rsa_private_key (IntPtr handle, byte[] der, int der_length);
 
+		[DllImport (BTLS_DYLIB, CallingConvention = CallingConvention.Cdecl)]
+		extern static int mono_btls_key_get_ec_private_key (IntPtr handle, out IntPtr data, out int size);
+
+		[DllImport (BTLS_DYLIB, CallingConvention = CallingConvention.Cdecl)]
+		extern static IntPtr mono_btls_key_new_ec_private_key (IntPtr publicKey, byte[] data, int size);
+
 		new internal BoringKeyHandle Handle {
 			get { return (BoringKeyHandle)base.Handle; }
 		}
@@ -95,6 +101,7 @@ namespace Mono.Btls
 
 			var buffer = new byte [size];
 			Marshal.Copy (data, buffer, 0, size);
+			Marshal.Copy (new byte [size], 0, data, size);
 			FreeDataPtr (data);
 			return buffer;
 		}
@@ -103,6 +110,22 @@ namespace Mono.Btls
 			get {
 				return mono_btls_key_is_rsa (Handle.DangerousGetHandle ()) != 0;
 			}
+		}
+
+		// The private number of an elliptic curve key, or null for another kind of key.
+		public byte[] GetECPrivateKey ()
+		{
+			int size;
+			IntPtr data;
+
+			if (mono_btls_key_get_ec_private_key (Handle.DangerousGetHandle (), out data, out size) == 0)
+				return null;
+
+			var buffer = new byte [size];
+			Marshal.Copy (data, buffer, 0, size);
+			Marshal.Copy (new byte [size], 0, data, size);
+			FreeDataPtr (data);
+			return buffer;
 		}
 
 		public MonoBtlsKey Copy ()
@@ -123,6 +146,14 @@ namespace Mono.Btls
 				throw new MonoBtlsException ("Assigning private key failed.");
 
 			return key;
+		}
+
+		// Returns null when the private key is not the one of the public key.
+		public static MonoBtlsKey CreateFromECPrivateKey (MonoBtlsKey publicKey, byte[] privateKey)
+		{
+			var handle = mono_btls_key_new_ec_private_key (publicKey.Handle.DangerousGetHandle (), privateKey, privateKey.Length);
+			GC.KeepAlive (publicKey);
+			return handle != IntPtr.Zero ? new MonoBtlsKey (new BoringKeyHandle (handle)) : null;
 		}
 	}
 }

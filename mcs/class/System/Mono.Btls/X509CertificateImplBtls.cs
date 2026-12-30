@@ -253,6 +253,23 @@ namespace Mono.Btls
 			return PKCS8.PrivateKeyInfo.DecodeRSA (bytes);
 		}
 
+		public override byte[] GetECPrivateKey ()
+		{
+			return NativePrivateKey?.GetECPrivateKey ();
+		}
+
+		public override X509CertificateImpl CopyWithECPrivateKey (byte[] privateKey)
+		{
+			using (var publicKey = X509.GetPublicKey ()) {
+				var key = MonoBtlsKey.CreateFromECPrivateKey (publicKey, privateKey);
+				if (key == null)
+					return null;
+				var copy = (X509CertificateImplBtls)Clone ();
+				copy.nativePrivateKey = key;
+				return copy;
+			}
+		}
+
 		public override DSA GetDSAPrivateKey ()
 		{
 			throw new PlatformNotSupportedException ();
