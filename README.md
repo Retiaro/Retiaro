@@ -38,9 +38,19 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 | | Only set the owner and the group when they are known |
 | | Copy the protection of an access list with the list |
 | `System.Data` | Accept the `Network Library` keyword and `SqlConnectionStringBuilder.NetworkLibrary` |
+| | Disposing of an OLE DB object no longer ends the application. OLE DB itself is still missing |
 | `System.Uri`, cookies, `System.Diagnostics.Process`, `System.Xml`, `System.Runtime.Serialization` | Fixes from the source code published by Microsoft |
 | All | Keep the old behaviors for applications made for an older .NET Framework, as .NET Framework does |
 | Runtime | Read a null array field of a native structure as a null array |
+| | Return the text that a native function writes in a `StringBuilder` made of several pieces |
+| | Accept an array with empty elements in a COM `VARIANT`. It used to end the application |
+| COM | Pass `DBNull`, `Type.Missing` and `char` in a `VARIANT` as .NET Framework does |
+| | Use the default value of an argument that a COM caller marks as omitted |
+| `System.Threading.Thread` | Accept `SetApartmentState` with the state that the thread already has |
+| `System.IO.FileSystemWatcher` | Give names relative to the watched directory |
+| | Report files deleted with their directory, and files in subdirectories when the filter has no wildcard. Renaming is still reported as a deletion and a creation |
+| .NET Remoting | Accept the `secure` property on IPC channels. It is recorded only: the channel does not check or protect anything more |
+| `RuntimeEnvironment` | End the runtime directory with a backslash |
 | WMI | Add `wminet_utils.dll`, the native library of `System.Management`. An installer has to put it in `lib\x86` and `lib\x86_64` of the runtime. A copy that the system has in the .NET Framework directory is left alone |
 
 [corefx](https://github.com/wine-mono/corefx/tree/wine-mono) is included in `external/corefx`, without its history, which is in its own repository. The other components in `external` are submodules.
