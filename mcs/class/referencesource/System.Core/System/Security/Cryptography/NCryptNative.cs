@@ -8,7 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-#if !MONO
+#if !MONO || MONO_FEATURE_CNG
 using System.Numerics;
 #endif
 using System.Runtime.CompilerServices;
@@ -102,7 +102,7 @@ namespace System.Security.Cryptography {
         ProtectKey = 0x00000001,                        // NCRYPT_UI_PROTECT_KEY_FLAG    
         ForceHighProtection = 0x00000002                // NCRYPT_UI_FORCE_HIGH_PROTECTION_FLAG
     }
-#if !MONO
+#if !MONO || MONO_FEATURE_CNG
     /// <summary>
     ///     Native interop with CNG's NCrypt layer. Native definitions are in ncrypt.h
     /// </summary>
@@ -530,8 +530,10 @@ namespace System.Security.Cryptography {
         // Utility and wrapper functions
         //
 
+#if !MONO
         private static volatile bool s_haveNcryptSupported;
         private static volatile bool s_ncryptSupported;
+#endif
 
 
         /// <summary>
@@ -911,6 +913,10 @@ namespace System.Security.Cryptography {
             [SecuritySafeCritical]
             [SuppressMessage("Microsoft.Security", "CA2122:DoNotIndirectlyExposeMethodsWithLinkDemands", Justification = "Reviewed")]
             get {
+#if MONO
+                // Every supported Windows has this library.
+                return true;
+#else
                 if (!s_haveNcryptSupported)
                 {
                     // Attempt to load ncrypt.dll to see if the NCrypt CNG APIs are available on the machine
@@ -921,6 +927,7 @@ namespace System.Security.Cryptography {
                 }
 
                 return s_ncryptSupported;
+#endif
             }
         }
 

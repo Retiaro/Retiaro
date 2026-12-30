@@ -9,7 +9,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
-using ErrorCode = Interop.NCrypt.ErrorCode;
+using NCryptErrorCode = Interop.NCrypt.ErrorCode;
 using AsymmetricPaddingMode = Interop.NCrypt.AsymmetricPaddingMode;
 
 namespace Internal.Cryptography
@@ -57,7 +57,7 @@ namespace Internal.Cryptography
             Debug.Assert(output.Length - outputOffset >= count);
 
             int numBytesWritten;
-            ErrorCode errorCode;
+            NCryptErrorCode errorCode;
             using (SafeNCryptKeyHandle keyHandle = _cngKey.Handle)
             {
                 var inputSpan = new ReadOnlySpan<byte>(input, inputOffset, count);
@@ -69,7 +69,7 @@ namespace Internal.Cryptography
                         Interop.NCrypt.NCryptDecrypt(keyHandle, inputSpan, inputSpan.Length, null, outputSpan, outputSpan.Length, out numBytesWritten, AsymmetricPaddingMode.None);
                 }
             }
-            if (errorCode != ErrorCode.ERROR_SUCCESS)
+            if (errorCode != NCryptErrorCode.ERROR_SUCCESS)
             {
                 throw errorCode.ToCryptographicException();
             }

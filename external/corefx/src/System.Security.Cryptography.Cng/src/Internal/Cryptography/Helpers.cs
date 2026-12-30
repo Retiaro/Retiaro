@@ -10,12 +10,13 @@ using System.Runtime.InteropServices;
 
 using Microsoft.Win32.SafeHandles;
 
-using ErrorCode = Interop.NCrypt.ErrorCode;
+using NCryptErrorCode = Interop.NCrypt.ErrorCode;
 
 namespace Internal.Cryptography
 {
     internal static partial class Helpers
     {
+#if !MONO // corlib has the same methods, and System.Core sees them
         public static bool UsesIv(this CipherMode cipherMode)
         {
             return cipherMode != CipherMode.ECB;
@@ -35,6 +36,7 @@ namespace Internal.Cryptography
 
             return null;
         }
+#endif
 
         //
         // The C# construct
@@ -61,8 +63,8 @@ namespace Internal.Cryptography
         {
             string providerName = provider.Provider;
             SafeNCryptProviderHandle providerHandle;
-            ErrorCode errorCode = Interop.NCrypt.NCryptOpenStorageProvider(out providerHandle, providerName, 0);
-            if (errorCode != ErrorCode.ERROR_SUCCESS)
+            NCryptErrorCode errorCode = Interop.NCrypt.NCryptOpenStorageProvider(out providerHandle, providerName, 0);
+            if (errorCode != NCryptErrorCode.ERROR_SUCCESS)
                 throw errorCode.ToCryptographicException();
             return providerHandle;
         }
@@ -79,10 +81,10 @@ namespace Internal.Cryptography
             unsafe
             {
                 int numBytesNeeded;
-                ErrorCode errorCode = Interop.NCrypt.NCryptGetProperty(ncryptHandle, propertyName, null, 0, out numBytesNeeded, options);
-                if (errorCode == ErrorCode.NTE_NOT_FOUND)
+                NCryptErrorCode errorCode = Interop.NCrypt.NCryptGetProperty(ncryptHandle, propertyName, null, 0, out numBytesNeeded, options);
+                if (errorCode == NCryptErrorCode.NTE_NOT_FOUND)
                     return null;
-                if (errorCode != ErrorCode.ERROR_SUCCESS)
+                if (errorCode != NCryptErrorCode.ERROR_SUCCESS)
                     throw errorCode.ToCryptographicException();
 
                 byte[] propertyValue = new byte[numBytesNeeded];
@@ -90,9 +92,9 @@ namespace Internal.Cryptography
                 {
                     errorCode = Interop.NCrypt.NCryptGetProperty(ncryptHandle, propertyName, pPropertyValue, propertyValue.Length, out numBytesNeeded, options);
                 }
-                if (errorCode == ErrorCode.NTE_NOT_FOUND)
+                if (errorCode == NCryptErrorCode.NTE_NOT_FOUND)
                     return null;
-                if (errorCode != ErrorCode.ERROR_SUCCESS)
+                if (errorCode != NCryptErrorCode.ERROR_SUCCESS)
                     throw errorCode.ToCryptographicException();
 
                 Array.Resize(ref propertyValue, numBytesNeeded);
@@ -143,10 +145,10 @@ namespace Internal.Cryptography
             {
                 int numBytesNeeded;
                 IntPtr value;
-                ErrorCode errorCode = Interop.NCrypt.NCryptGetProperty(ncryptHandle, propertyName, &value, IntPtr.Size, out numBytesNeeded, options);
-                if (errorCode == ErrorCode.NTE_NOT_FOUND)
+                NCryptErrorCode errorCode = Interop.NCrypt.NCryptGetProperty(ncryptHandle, propertyName, &value, IntPtr.Size, out numBytesNeeded, options);
+                if (errorCode == NCryptErrorCode.NTE_NOT_FOUND)
                     return IntPtr.Zero;
-                if (errorCode != ErrorCode.ERROR_SUCCESS)
+                if (errorCode != NCryptErrorCode.ERROR_SUCCESS)
                     throw errorCode.ToCryptographicException();
                 return value;
             }
@@ -159,12 +161,13 @@ namespace Internal.Cryptography
         {
             unsafe
             {
-                ErrorCode errorCode = Interop.NCrypt.NCryptSetProperty(keyHandle, KeyPropertyName.ExportPolicy, &exportPolicy, sizeof(CngExportPolicies), CngPropertyOptions.Persist);
-                if (errorCode != ErrorCode.ERROR_SUCCESS)
+                NCryptErrorCode errorCode = Interop.NCrypt.NCryptSetProperty(keyHandle, KeyPropertyName.ExportPolicy, &exportPolicy, sizeof(CngExportPolicies), CngPropertyOptions.Persist);
+                if (errorCode != NCryptErrorCode.ERROR_SUCCESS)
                     throw errorCode.ToCryptographicException();
             }
         }
 
+#if !MONO // corlib has the same method, and System.Core sees it
         public static bool IsLegalSize(this int size, KeySizes[] legalSizes)
         {
             for (int i = 0; i < legalSizes.Length; i++)
@@ -192,6 +195,7 @@ namespace Internal.Cryptography
             }
             return false;
         }
+#endif
 
         public static int BitSizeToByteSize(this int bits)
         {

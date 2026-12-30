@@ -10,7 +10,7 @@ namespace System.Security.Cryptography
 {
     public sealed class RSACng : RSA
     {
-#if MONO
+#if MONO && !MONO_FEATURE_CNG
         public RSACng() : this(2048) { }
 
         public RSACng(int keySize)

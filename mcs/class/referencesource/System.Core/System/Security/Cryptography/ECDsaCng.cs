@@ -18,7 +18,7 @@ namespace System.Security.Cryptography {
     /// </summary>
     [System.Security.Permissions.HostProtection(MayLeakOnAbort = true)]
     public sealed partial class ECDsaCng : ECDsa {
-#if MONO
+#if MONO && !MONO_FEATURE_CNG
         public ECDsaCng() : this(521) {
         }
 
@@ -222,7 +222,10 @@ namespace System.Security.Cryptography {
                             break;
                     }
 
-                    m_key = CngKey.Create(algorithm);
+                    CngKeyCreationParameters creationParameters = new CngKeyCreationParameters() {
+                        ExportPolicy = CngExportPolicies.AllowPlaintextExport,
+                    };
+                    m_key = CngKey.Create(algorithm, null, creationParameters);
                 }
 
                 return m_key;
@@ -530,6 +533,20 @@ namespace System.Security.Cryptography {
                 return hasher.HashFinal();
             }
         }
+
+#if MONO
+        public override void ImportParameters(ECParameters parameters) {
+            Key = ECCng.ImportEcdsaParameters(ref parameters);
+        }
+
+        public override ECParameters ExportExplicitParameters(bool includePrivateParameters) {
+            return ECCng.ExportExplicitParameters(Key, includePrivateParameters);
+        }
+
+        public override ECParameters ExportParameters(bool includePrivateParameters) {
+            return ECCng.ExportParameters(Key, includePrivateParameters);
+        }
+#endif
 
         private static bool IsEccAlgorithmGroup(CngAlgorithmGroup algorithmGroup)
         {

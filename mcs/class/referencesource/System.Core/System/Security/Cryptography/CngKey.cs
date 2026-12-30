@@ -31,7 +31,7 @@ namespace System.Security.Cryptography {
     /// </summary>
     [System.Security.Permissions.HostProtection(MayLeakOnAbort = true)]
     public sealed partial class CngKey : IDisposable {
-#if MONO
+#if MONO && !MONO_FEATURE_CNG
         public CngAlgorithmGroup AlgorithmGroup {
             [SecuritySafeCritical]
             [Pure]

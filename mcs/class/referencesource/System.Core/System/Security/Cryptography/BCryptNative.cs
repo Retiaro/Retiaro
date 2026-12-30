@@ -38,7 +38,7 @@ namespace System.Security.Cryptography {
         /// </summary>
         Pss = 8                         // BCRYPT_PAD_PSS
     }
-#if !MONO
+#if !MONO || MONO_FEATURE_CNG
     [StructLayout(LayoutKind.Sequential)]
     internal struct BCRYPT_DSA_KEY_BLOB_V2
     {
@@ -90,7 +90,7 @@ namespace System.Security.Cryptography {
             public const string Sha512 = "SHA512";              // BCRYPT_SHA512_ALGORITHM
             internal const string Rsa = "RSA";                  // BCRYPT_RSA_ALGORITHM
         }
-#if !MONO
+#if !MONO || MONO_FEATURE_CNG
         /// <summary>
         ///     Well known key blob tyes
         /// </summary>
@@ -300,12 +300,14 @@ namespace System.Security.Cryptography {
                                                              [In]ref int pcbResult,
                                                              [In] int dwFlags);
 
+#if !MONO
             [DllImport("Crypt32.dll", SetLastError = true)]
             internal static extern int CryptImportPublicKeyInfoEx2([In] uint dwCertEncodingType,
                                                    [In] ref X509Native.CERT_PUBLIC_KEY_INFO pInfo,
                                                    [In] int dwFlags,
                                                    [In] IntPtr pvAuxInfo,
                                                    [Out] out SafeBCryptKeyHandle phKey);
+#endif
 
             [DllImport("bcrypt.dll", SetLastError = true, CharSet = CharSet.Unicode)]
             internal static extern ErrorCode BCryptImportKey(
@@ -439,8 +441,10 @@ namespace System.Security.Cryptography {
                                                            ref int pcbResult,
                                                            int dwFlags) where T : SafeHandle;
 
+#if !MONO
         private static volatile bool s_haveBcryptSupported;
         private static volatile bool s_bcryptSupported;
+#endif
 
         /// <summary>
         ///     Determine if BCrypt is supported on the current machine
@@ -449,6 +453,10 @@ namespace System.Security.Cryptography {
             [SecuritySafeCritical]
             [SuppressMessage("Microsoft.Security", "CA2122:DoNotIndirectlyExposeMethodsWithLinkDemands", Justification = "Reviewed")]
             get {
+#if MONO
+                // Every supported Windows has this library.
+                return true;
+#else
                 if (!s_haveBcryptSupported)
                 {
                     // Attempt to load bcrypt.dll to see if the BCrypt CNG APIs are available on the machine
@@ -459,6 +467,7 @@ namespace System.Security.Cryptography {
                 }
 
                 return s_bcryptSupported;
+#endif
             }
         }
 
@@ -584,6 +593,7 @@ namespace System.Security.Cryptography {
             return algorithmHandle;
         }
 
+#if !MONO
         [SecuritySafeCritical]
         internal static SafeBCryptKeyHandle ImportAsymmetricPublicKey(X509Native.CERT_PUBLIC_KEY_INFO certPublicKeyInfo, int dwFlag) {
             SafeBCryptKeyHandle keyHandle = null;            
@@ -598,6 +608,7 @@ namespace System.Security.Cryptography {
             }
             return keyHandle;
         }
+#endif
 
         [SecuritySafeCritical]
         internal static byte[] ExportBCryptKey(SafeBCryptKeyHandle hKey, string blobType) {
@@ -627,7 +638,7 @@ namespace System.Security.Cryptography {
             {
                 const String BCRYPT_KEY_DATA_BLOB = "KeyDataBlob";
                 int keySize = key.Length;
-                int blobSize = sizeof(BCRYPT_KEY_DATA_BLOB_HEADER) keySize;
+                int blobSize = sizeof(BCRYPT_KEY_DATA_BLOB_HEADER) + keySize;
                 byte[] blob = new byte[blobSize];
                 fixed (byte* pbBlob = blob)
                 {
@@ -688,12 +699,12 @@ namespace System.Security.Cryptography {
                         int cbResult;
                         ErrorCode error = UnsafeNativeMethods.BCryptEncrypt(
                             hKey,
-                            pbInput inputOffset,
+                            pbInput + inputOffset,
                             inputCount,
                             IntPtr.Zero,
                             iv,
                             iv == null ? 0 : iv.Length,
-                            pbOutput outputOffset,
+                            pbOutput + outputOffset,
                             outputCount,
                             out cbResult,
                             0);
@@ -738,12 +749,12 @@ namespace System.Security.Cryptography {
                         int cbResult;
                         ErrorCode error = UnsafeNativeMethods.BCryptDecrypt(
                             hKey,
-                            pbInput inputOffset,
+                            pbInput + inputOffset,
                             inputCount,
                             IntPtr.Zero,
                             iv,
                             iv == null ? 0 : iv.Length,
-                            pbOutput outputOffset,
+                            pbOutput + outputOffset,
                             outputCount,
                             out cbResult,
                              0);
@@ -767,7 +778,7 @@ namespace System.Security.Cryptography {
                 BCRYPT_CHAINING_MODE,
                 cipherMode,
                 // Explicit \0 terminator, UCS-2
-                (cipherMode.Length 1) * 2,
+                (cipherMode.Length + 1) * 2,
                 0);
  
             if (error != ErrorCode.Success)

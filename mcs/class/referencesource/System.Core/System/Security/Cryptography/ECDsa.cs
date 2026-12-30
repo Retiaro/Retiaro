@@ -29,7 +29,7 @@ namespace System.Security.Cryptography {
         //
 
         public static new ECDsa Create() {
-#if MONO
+#if MONO && !MONO_FEATURE_CNG
             throw new NotImplementedException ();
 #else
             return Create(typeof(ECDsaCng).FullName);

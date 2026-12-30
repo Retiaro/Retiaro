@@ -12,4 +12,11 @@ partial class SR
 	public const string Cryptography_Cert_AlreadyHasPrivateKey = "The certificate already has an associated private key.";
 	public const string Cryptography_PrivateKey_WrongAlgorithm = "The provided key does not match the public key algorithm for this certificate.";
 	public const string Cryptography_PrivateKey_DoesNotMatch = "The provided key does not match the public key for this certificate.";
+	public const string Cryptography_PlatformNotSupported = "The specified cryptographic algorithm is not supported on this platform.";
+	public const string Cryptography_UnknownEllipticCurveAlgorithm = "Unknown elliptic curve algorithm.";
+	public const string Cryptography_UnknownEllipticCurve = "Unknown elliptic curve.";
+	public const string Cryptography_UnexpectedXmlNamespace = "The XML has the namespace '{0}' instead of '{1}'.";
+	public const string Cryptography_MissingDomainParameters = "The XML does not give the domain parameters of the key.";
+	public const string Cryptography_MissingPublicKey = "The XML does not give a public key.";
+	public const string Cryptography_ArgRSAaRequiresRSAKey = "Keys used with the RSACng algorithm must have an algorithm group of RSA.";
 }

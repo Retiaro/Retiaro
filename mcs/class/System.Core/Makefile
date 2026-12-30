@@ -27,6 +27,12 @@ RESX_RESOURCE_STRING = \
 
 LIBRARY_WARN_AS_ERROR = yes
 
+# The CNG classes call bcrypt and ncrypt, which only Windows has.
+ifeq (win32 net_4_x,$(HOST_PLATFORM) $(PROFILE))
+LIB_REFS += System.Xml System.Numerics
+LIB_MCS_FLAGS += -d:MONO_FEATURE_CNG
+endif
+
 ifneq (2.1, $(FRAMEWORK_VERSION))
 LIB_MCS_FLAGS += -d:NET_3_5
 endif
