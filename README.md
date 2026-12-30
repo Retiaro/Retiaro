@@ -51,6 +51,10 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 | | Report files deleted with their directory, and files in subdirectories when the filter has no wildcard. Renaming is still reported as a deletion and a creation |
 | .NET Remoting | Accept the `secure` property on IPC channels. It is recorded only: the channel does not check or protect anything more |
 | `RuntimeEnvironment` | End the runtime directory with a backslash |
+| Configuration | Read the `machine.config` of the .NET Framework 4 directory, where installers add their settings. It has to be installed with its `settings.map`. Applications made for .NET Framework 2.0 to 3.5 read this file too, not their own |
+| | Accept a `machine.config` left by Wine Mono |
+| | Keep the settings and connection strings of `machine.config` when the application has its own. As on .NET Framework, adding a name that it already has is an error |
+| `Mono.Runtime` | Hidden from applications, so that they do not expect Mono on Unix. The tools that come with the runtime still see it. Set `WINE_MONO_HIDETYPES=0` to show it |
 | WMI | Add `wminet_utils.dll`, the native library of `System.Management`. An installer has to put it in `lib\x86` and `lib\x86_64` of the runtime. A copy that the system has in the .NET Framework directory is left alone |
 
 [corefx](https://github.com/wine-mono/corefx/tree/wine-mono) is included in `external/corefx`, without its history, which is in its own repository. The other components in `external` are submodules.
