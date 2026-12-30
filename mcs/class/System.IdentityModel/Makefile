@@ -17,6 +17,11 @@ ifneq (2.1, $(FRAMEWORK_VERSION))
 LIB_REFS += System.Configuration
 endif
 
+ifeq ($(PROFILE), net_4_x)
+LIB_REFS += System.Core System.ServiceModel.Internals SMDiagnostics
+LIB_MCS_FLAGS += /unsafe /d:TRACE /nowarn:414,169,67,649,3005,436,219,618,612,672,1591
+endif
+
 ifndef NO_SYSTEM_WEB_DEPENDENCY
 ifneq (2.1, $(FRAMEWORK_VERSION))
 LIB_REFS += System.Web
