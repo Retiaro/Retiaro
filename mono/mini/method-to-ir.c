@@ -1209,9 +1209,10 @@ type_from_op (MonoCompile *cfg, MonoInst *ins, MonoInst *src1, MonoInst *src2)
 	case MONO_CEE_SUB_OVF:
 	case MONO_CEE_SUB_OVF_UN:
 		ins->type = bin_num_table [src1->type] [src2->type];
-		ins->opcode += ovfops_op_map [src1->type];
-		if (ins->type == STACK_R8)
+		if (ins->type == STACK_R8 || ins->type == STACK_R4)
 			ins->type = STACK_INV;
+		/* The first operand can be an int32 used with a native int */
+		ins->opcode += ovfops_op_map [ins->type];
 		break;
 	case OP_LOAD_MEMBASE:
 		ins->type = STACK_PTR;
