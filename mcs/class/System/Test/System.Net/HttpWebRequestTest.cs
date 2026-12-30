@@ -49,6 +49,20 @@ namespace MonoTests.System.Net
 		}
 
 		[Test]
+		public void ConnectErrorHasTheAddress ()
+		{
+			var address = new IPEndPoint (IPAddress.Loopback, NetworkHelpers.FindFreePort ());
+			using (var socket = new Socket (AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)) {
+				var error = Assert.Throws<SocketException> (() => socket.Connect (address), "Connect");
+				Assert.IsTrue (error.Message.EndsWith (" " + address, StringComparison.Ordinal), "Connect");
+			}
+			using (var socket = new Socket (AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)) {
+				var error = Assert.Throws<SocketException> (() => socket.EndConnect (socket.BeginConnect (address, null, null)), "BeginConnect");
+				Assert.IsTrue (error.Message.EndsWith (" " + address, StringComparison.Ordinal), "BeginConnect");
+			}
+		}
+
+		[Test]
 		public void HostIsOnlyForTheFirstServer ()
 		{
 			using (var first = new Socket (AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))

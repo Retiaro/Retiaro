@@ -891,7 +891,7 @@ namespace System.Net.Sockets
 			if (error != 0) {
 				if (is_closed)
 					error = SOCKET_CLOSED_CODE;
-				throw new SocketException (error);
+				throw new SocketException (error, remoteEP);
 			}
 
 			is_connected = !(socketType == SocketType.Dgram && ep != null && (ep.Address.Equals (IPAddress.Any) || ep.Address.Equals (IPAddress.IPv6Any)));
@@ -1152,7 +1152,7 @@ namespace System.Net.Sockets
 				// error synch
 				sockares.socket.is_connected = false;
 				sockares.socket.is_bound = false;
-				sockares.Complete (new SocketException (error), true);
+				sockares.Complete (new SocketException (error, remoteEP), true);
 				return false;
 			}
 
@@ -1188,12 +1188,12 @@ namespace System.Net.Sockets
 
 				if (sockares.Addresses == null) {
 					sockares.socket.connect_in_progress = false;
-					sockares.Complete (new SocketException (error));
+					sockares.Complete (new SocketException (error, sockares.EndPoint));
 					return;
 				}
 
 				if (sockares.CurrentAddress >= sockares.Addresses.Length) {
-					sockares.Complete (new SocketException (error));
+					sockares.Complete (new SocketException (error, sockares.EndPoint));
 					return;
 				}
 
