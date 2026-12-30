@@ -37,7 +37,7 @@ namespace System.Security.Cryptography.X509Certificates
 		{
 			if (certificate == null)
 				throw new ArgumentNullException("certificate");
-			return certificate.PrivateKey as DSA;
+			return certificate.PublicKey.Key as DSA;
 		}
 
 		/// <summary>
@@ -47,7 +47,7 @@ namespace System.Security.Cryptography.X509Certificates
 		{
 			if (certificate == null)
 				throw new ArgumentNullException("certificate");
-			return certificate.PublicKey.Key as DSA;
+			return certificate.PrivateKey as DSA;
 		}
 
 		[MonoTODO]
