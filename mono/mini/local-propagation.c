@@ -608,6 +608,8 @@ mono_local_cprop (MonoCompile *cfg)
 				 * it would be eliminated anyway by reverse copy propagation later,
 				 * because propagating it would create another use for it, thus making 
 				 * it impossible to use reverse copy propagation.
+				 * The last check avoids using the stack or the frame pointer, for the address
+				 * of a variable, as an operand which must be in another register.
 				 */
 				/* Enabling this for floats trips up the fp stack */
 				/* 
@@ -622,7 +624,8 @@ mono_local_cprop (MonoCompile *cfg)
 					((get_vreg_to_inst (cfg, def->sreg1) || !defs [def->sreg1] || (def_index [def->sreg1] >= last_call_index) || (def->opcode == OP_VMOVE))) &&
 					!(defs [def->sreg1] && mono_inst_next (defs [def->sreg1], filter) == def) &&
 					(!MONO_ARCH_USE_FPSTACK || (def->opcode != OP_FMOVE)) &&
-					(def->opcode != OP_FMOVE)) {
+					(def->opcode != OP_FMOVE) &&
+					(def->sreg1 >= MONO_MAX_IREGS || MONO_ARCH_INST_FIXED_REG (ins_get_spec (ins->opcode) [MONO_INST_SRC1 + srcindex]) == -1)) {
 					int vreg = def->sreg1;
 
 					if (cfg->verbose_level > 2) printf ("CCOPY/2: R%d -> R%d\n", sreg, vreg);
