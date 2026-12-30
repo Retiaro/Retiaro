@@ -193,7 +193,7 @@ namespace System.Security.AccessControl
 				case 2: return new FileNotFoundException ();
 				case 3: return new DirectoryNotFoundException ();
 				case 5: return new UnauthorizedAccessException ();
-				case 1314: return new PrivilegeNotHeldException (); // happens with audit rules
+				case 1314: return new PrivilegeNotHeldException ("SeSecurityPrivilege"); // happens with audit rules
 				default: return new InvalidOperationException ("OS error code " + errorCode.ToString());
 			}
 		}
@@ -201,7 +201,8 @@ namespace System.Security.AccessControl
 		void RaiseExceptionOnFailure (int errorCode, string name, SafeHandle handle, object context)
 		{
 			if (errorCode == 0) return;
-			throw (exception_from_error_code ?? DefaultExceptionFromErrorCode)(errorCode, name, handle, context);
+			Exception exception = exception_from_error_code != null ? exception_from_error_code (errorCode, name, handle, context) : null;
+			throw exception ?? DefaultExceptionFromErrorCode (errorCode, name, handle, context);
 		}
 		
 		// InternalGet/InternalSet are virtual so that non-Windows platforms which do not share an
@@ -299,8 +300,14 @@ namespace System.Security.AccessControl
 			if (getSacl ) securityInfos |= SecurityInfos.SystemAcl;
 			
 			IntPtr owner, group, dacl, sacl, descriptor;
-			int result = nativeCall (securityInfos,
-						 out owner, out group, out dacl, out sacl, out descriptor);
+			int result;
+			SecurityPrivilege privilege = getSacl ? SecurityPrivilege.Enable () : null;
+			try {
+				result = nativeCall (securityInfos,
+						     out owner, out group, out dacl, out sacl, out descriptor);
+			} finally {
+				if (privilege != null) privilege.Revert ();
+			}
 			if (0 != result) return result;
 			
 			try {
@@ -355,18 +362,23 @@ namespace System.Security.AccessControl
 			}
 			
 			if (0 != (includeSections & AccessControlSections.Audit)) {
-				if (null != descriptor.SystemAcl) {
-					securityInfos |= SecurityInfos.SystemAcl;
-					if (AreAuditRulesProtected)
-						securityInfos |= (SecurityInfos)0x40000000;
-					else
-						securityInfos |= (SecurityInfos)0x10000000;
+				securityInfos |= SecurityInfos.SystemAcl;
+				if (AreAuditRulesProtected)
+					securityInfos |= (SecurityInfos)0x40000000;
+				else
+					securityInfos |= (SecurityInfos)0x10000000;
+				if (null != descriptor.SystemAcl && 0 != descriptor.SystemAcl.Count) {
 					sacl = new byte[descriptor.SystemAcl.BinaryLength];
 					descriptor.SystemAcl.GetBinaryForm (sacl, 0);
 				}
 			}
 			
-			return nativeCall (securityInfos, owner, group, dacl, sacl);
+			SecurityPrivilege privilege = 0 != (securityInfos & SecurityInfos.SystemAcl) ? SecurityPrivilege.Enable () : null;
+			try {
+				return nativeCall (securityInfos, owner, group, dacl, sacl);
+			} finally {
+				if (privilege != null) privilege.Revert ();
+			}
 		}
 		
 		string Win32FixName (string name)
@@ -381,6 +393,88 @@ namespace System.Security.AccessControl
 		}
 		#endregion
 		
+		// A system access list needs SeSecurityPrivilege, which administrators hold but which is not enabled.
+		// Like .NET Framework, enable it for the call, in the current thread only.
+		sealed class SecurityPrivilege
+		{
+			const int ERROR_NO_TOKEN = 1008;
+			const int SecurityImpersonation = 2;
+			const int TOKEN_QUERY = 8, TOKEN_ADJUST_PRIVILEGES = 0x20;
+			const int SE_PRIVILEGE_ENABLED = 2;
+
+			IntPtr token;
+			bool impersonated;
+			TokenPrivilege previous;
+
+			// Without the privilege, go on: the call tells what is wrong, and the object can be on another computer
+			internal static SecurityPrivilege Enable ()
+			{
+				var p = new SecurityPrivilege ();
+				if (!OpenThreadToken (GetCurrentThread (), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, true, out p.token)) {
+					if (Marshal.GetLastWin32Error () != ERROR_NO_TOKEN || !ImpersonateSelf (SecurityImpersonation))
+						return null;
+					p.impersonated = true;
+					if (!OpenThreadToken (GetCurrentThread (), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, true, out p.token)) {
+						p.token = IntPtr.Zero;
+						p.Revert ();
+						return null;
+					}
+				}
+
+				var enabled = new TokenPrivilege { Count = 1, Attributes = SE_PRIVILEGE_ENABLED };
+				int size;
+				if (LookupPrivilegeValue (null, "SeSecurityPrivilege", out enabled.Luid))
+					AdjustTokenPrivileges (p.token, false, ref enabled, Marshal.SizeOf (typeof (TokenPrivilege)), out p.previous, out size);
+				return p;
+			}
+
+			internal void Revert ()
+			{
+				int size;
+				TokenPrivilege ignored;
+				bool reverted = true;
+
+				if (impersonated)
+					reverted = RevertToSelf ();
+				else if (previous.Count != 0) // zero when nothing changed
+					reverted = AdjustTokenPrivileges (token, false, ref previous, Marshal.SizeOf (typeof (TokenPrivilege)), out ignored, out size);
+				if (token != IntPtr.Zero)
+					CloseHandle (token);
+				if (!reverted)
+					Environment.FailFast ("Cannot give back SeSecurityPrivilege.");
+			}
+
+			[StructLayout (LayoutKind.Sequential, Pack = 4)]
+			struct TokenPrivilege
+			{
+				public int Count;
+				public long Luid;
+				public int Attributes;
+			}
+
+			[DllImport ("kernel32.dll")]
+			static extern IntPtr GetCurrentThread ();
+
+			[DllImport ("kernel32.dll")]
+			static extern bool CloseHandle (IntPtr handle);
+
+			[DllImport ("advapi32.dll", SetLastError=true)]
+			static extern bool OpenThreadToken (IntPtr thread, int access, bool openAsSelf, out IntPtr token);
+
+			[DllImport ("advapi32.dll")]
+			static extern bool ImpersonateSelf (int level);
+
+			[DllImport ("advapi32.dll")]
+			static extern bool RevertToSelf ();
+
+			[DllImport ("advapi32.dll", CharSet=CharSet.Unicode, EntryPoint="LookupPrivilegeValueW")]
+			static extern bool LookupPrivilegeValue (string system, string name, out long luid);
+
+			[DllImport ("advapi32.dll")]
+			static extern bool AdjustTokenPrivileges (IntPtr token, bool disableAll, ref TokenPrivilege state, int length,
+								  out TokenPrivilege previous, out int returned);
+		}
+
 		#region Win32 P/Invokes
 		delegate int GetSecurityInfoNativeCall (SecurityInfos securityInfos,
 							out IntPtr owner, out IntPtr group, out IntPtr dacl, out IntPtr sacl,

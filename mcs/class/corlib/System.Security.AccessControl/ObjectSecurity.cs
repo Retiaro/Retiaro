@@ -233,6 +233,7 @@ namespace System.Security.AccessControl
 			WriteLock ();
 			try {
 				descriptor.PurgeAccessControl (SidFromIR (identity));
+				AccessRulesModified = true;
 			} finally {
 				WriteUnlock ();
 			}
@@ -246,6 +247,7 @@ namespace System.Security.AccessControl
 			WriteLock ();
 			try {
 				descriptor.PurgeAudit (SidFromIR (identity));
+				AuditRulesModified = true;
 			} finally {
 				WriteUnlock ();
 			}
@@ -257,6 +259,7 @@ namespace System.Security.AccessControl
 			WriteLock ();
 			try {
 				descriptor.SetDiscretionaryAclProtection (isProtected, preserveInheritance);
+				AccessRulesModified = true;
 			} finally {
 				WriteUnlock();
 			}
@@ -268,6 +271,7 @@ namespace System.Security.AccessControl
 			WriteLock ();
 			try {
 				descriptor.SetSystemAclProtection (isProtected, preserveInheritance);
+				AuditRulesModified = true;
 			} finally {
 				WriteUnlock ();
 			}
