@@ -46,6 +46,9 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 | | Accept an array with empty elements in a COM `VARIANT`. It used to end the application |
 | COM | Pass `DBNull`, `Type.Missing` and `char` in a `VARIANT` as .NET Framework does |
 | | Use the default value of an argument that a COM caller marks as omitted |
+| | Call COM objects with `Type.InvokeMember`, `dynamic` and the late binding of Visual Basic, and list their items with `foreach` |
+| | Convert the dates of managed methods called from COM |
+| | Return the strings that native code writes in an array |
 | `System.Threading.Thread` | Accept `SetApartmentState` with the state that the thread already has |
 | `System.IO.FileSystemWatcher` | Give names relative to the watched directory |
 | | Report files deleted with their directory, and files in subdirectories when the filter has no wildcard. Renaming is still reported as a deletion and a creation |
