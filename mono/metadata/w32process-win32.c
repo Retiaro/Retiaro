@@ -274,6 +274,24 @@ mono_w32process_ver_language_name (guint32 lang, gunichar2 *lang_out, guint32 la
 #endif /* HAVE_API_SUPPORT_WIN32_VER_LANGUAGE_NAME */
 
 #if HAVE_API_SUPPORT_WIN32_OPEN_PROCESS
+/* Like .NET Framework, which holds it as soon as a program uses the Process class */
+static void
+enable_debug_privilege (void)
+{
+#if G_HAVE_API_SUPPORT(HAVE_CLASSIC_WINAPI_SUPPORT)
+	TOKEN_PRIVILEGES privileges;
+	HANDLE token;
+
+	if (!OpenProcessToken (GetCurrentProcess (), TOKEN_ADJUST_PRIVILEGES, &token))
+		return;
+	privileges.PrivilegeCount = 1;
+	privileges.Privileges [0].Attributes = SE_PRIVILEGE_ENABLED;
+	if (LookupPrivilegeValueW (NULL, L"SeDebugPrivilege", &privileges.Privileges [0].Luid))
+		AdjustTokenPrivileges (token, FALSE, &privileges, 0, NULL, NULL);
+	CloseHandle (token);
+#endif
+}
+
 HANDLE
 ves_icall_System_Diagnostics_Process_GetProcess_internal (guint32 pid, MonoError *error)
 {
@@ -282,7 +300,12 @@ ves_icall_System_Diagnostics_Process_GetProcess_internal (guint32 pid, MonoError
 	/* GetCurrentProcess returns a pseudo-handle, so use
 	 * OpenProcess instead
 	 */
-	handle = OpenProcess (PROCESS_ALL_ACCESS, TRUE, pid);
+	handle = OpenProcess (PROCESS_ALL_ACCESS, FALSE, pid);
+	if (handle == NULL && GetLastError () == ERROR_ACCESS_DENIED) {
+		/* The process of a service that runs under another account */
+		enable_debug_privilege ();
+		handle = OpenProcess (PROCESS_ALL_ACCESS, FALSE, pid);
+	}
 	if (handle == NULL)
 		/* FIXME: Throw an exception */
 		return NULL;

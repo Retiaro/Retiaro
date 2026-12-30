@@ -12,6 +12,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Runtime.InteropServices;
@@ -1255,6 +1256,71 @@ namespace MonoTests.System.Diagnostics
 				AssertHelper.Greater (pid, 0, "#2");
 			}
 		}
+
+		[Test]
+		[NUnit.Framework.Category ("MobileNotWorking")]
+		public void ServiceOfAnotherAccount ()
+		{
+			if (RunningOnUnix)
+				Assert.Ignore ("Windows services");
+			if (!new WindowsPrincipal (WindowsIdentity.GetCurrent ()).IsInRole (WindowsBuiltInRole.Administrator))
+				Assert.Ignore ("Only administrators hold SeDebugPrivilege.");
+
+			int tested = 0;
+			IntPtr manager = OpenSCManagerW (null, null, 1 /* SC_MANAGER_CONNECT */);
+			Assert.AreNotEqual (IntPtr.Zero, manager, "#1");
+			foreach (string name in new [] { "EventLog", "RpcSs", "Dhcp", "LmHosts" }) {
+				IntPtr service = OpenServiceW (manager, name, 4 /* SERVICE_QUERY_STATUS */);
+				if (service == IntPtr.Zero)
+					continue;
+				int size;
+				var status = new int [9]; // SERVICE_STATUS_PROCESS, dwProcessId is the eighth
+				bool queried = QueryServiceStatusEx (service, 0, status, 36, out size);
+				CloseServiceHandle (service);
+				if (!queried || status [7] == 0)
+					continue;
+
+				using (Process process = Process.GetProcessById (status [7])) {
+					Assert.IsFalse (process.HasExited, name + " #2");
+					Assert.IsFalse (process.WaitForExit (10), name + " #3");
+					AssertHelper.IsNotEmpty (process.ProcessName, name + " #4");
+				}
+				tested++;
+			}
+			CloseServiceHandle (manager);
+			if (tested == 0)
+				Assert.Ignore ("No service to test");
+		}
+
+		[Test]
+		[NUnit.Framework.Category ("MobileNotWorking")]
+		public void HandleIsNotInheritable ()
+		{
+			if (RunningOnUnix)
+				Assert.Ignore ("Windows handles");
+
+			using (Process current = Process.GetCurrentProcess ())
+			using (Process process = Process.GetProcessById (current.Id)) {
+				int flags;
+				Assert.IsTrue (GetHandleInformation (process.Handle, out flags), "#1");
+				Assert.AreEqual (0, flags & 1 /* HANDLE_FLAG_INHERIT */, "#2");
+			}
+		}
+
+		[DllImport ("advapi32.dll", CharSet = CharSet.Unicode)]
+		static extern IntPtr OpenSCManagerW (string machine, string database, int access);
+
+		[DllImport ("advapi32.dll", CharSet = CharSet.Unicode)]
+		static extern IntPtr OpenServiceW (IntPtr manager, string name, int access);
+
+		[DllImport ("advapi32.dll")]
+		static extern bool QueryServiceStatusEx (IntPtr service, int level, [Out] int [] status, int size, out int needed);
+
+		[DllImport ("advapi32.dll")]
+		static extern bool CloseServiceHandle (IntPtr handle);
+
+		[DllImport ("kernel32.dll")]
+		static extern bool GetHandleInformation (IntPtr handle, out int flags);
 
 		[DllImport ("libc")]
 		static extern int getppid();
