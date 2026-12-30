@@ -1330,6 +1330,71 @@ namespace MonoTests.System.Runtime.InteropServices
 			Assert.IsTrue (sameManaged is global::System.Runtime.InteropServices.ComTypes.IBindCtx, "#13");
 		}
 
+		[DllImport ("oleaut32", EntryPoint = "VariantCopy")]
+		static extern int VariantCopyArray ([In, Out, MarshalAs (UnmanagedType.LPArray)] object[] dest, [In, MarshalAs (UnmanagedType.LPArray)] object[] src);
+
+		[DllImport ("oleaut32", EntryPoint = "VariantCopy")]
+		static extern int VariantCopyOut ([Out, MarshalAs (UnmanagedType.LPArray)] object[] dest, [In, MarshalAs (UnmanagedType.LPArray)] object[] src);
+
+		// succeeds without a look at the variants
+		[DllImport ("kernel32", EntryPoint = "SetLastError")]
+		static extern void SetLastErrorVariants ([In, Out, MarshalAs (UnmanagedType.LPArray)] object[] variants);
+
+		static int LeaveVariants (object[] variants)
+		{
+			SetLastErrorVariants (variants);
+			return 0;
+		}
+
+		[DllImport ("kernel32", EntryPoint = "GetTickCount", CallingConvention = CallingConvention.Cdecl)]
+		static extern int LeaveVariantsRef ([In, Out, MarshalAs (UnmanagedType.LPArray, SizeParamIndex = 1)] ref object[] variants, int count);
+
+		[DllImport ("kernel32", EntryPoint = "GetTickCount", CallingConvention = CallingConvention.Cdecl)]
+		static extern int LeaveVariantsOut ([MarshalAs (UnmanagedType.LPArray, SizeParamIndex = 1)] out object[] variants, int count);
+
+		[Test]
+		public void ObjectArrayParameter ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("VARIANT needs Windows.");
+
+			foreach (object value in new object[] { 5, "text", 2.5, true, null, DBNull.Value }) {
+				object[] src = { value, "not copied" };
+				object[] dest = { "replaced", 7 };
+				Assert.AreEqual (0, VariantCopyArray (dest, src), "#1 " + value);
+				Assert.AreEqual (value, dest [0], "#2 " + value);
+				Assert.AreEqual (7, dest [1], "#3 " + value);
+				Assert.AreEqual (value, src [0], "#4 " + value);
+			}
+
+			object[] copy = { 1 };
+			string[] text = { "text" };
+			Assert.AreEqual (0, VariantCopyArray (copy, text), "#5");
+			Assert.AreEqual ("text", copy [0], "#6");
+			Assert.AreEqual ("text", text [0], "#7");
+			Assert.AreEqual (0, VariantCopyArray (copy, new string[] { null }), "#8");
+			Assert.IsNull (copy [0], "#9");
+
+			object[] result = { "replaced", 7 };
+			Assert.AreEqual (0, VariantCopyOut (result, new object[] { 5 }), "#10");
+			Assert.AreEqual (5, result [0], "#11");
+			Assert.IsNull (result [1], "#12");
+
+			Assert.AreEqual (0, LeaveVariants (new object [0]), "#13");
+			Assert.AreEqual (0, LeaveVariants (null), "#14");
+			object[] large = new object [200000];
+			large [large.Length - 1] = "last";
+			Assert.AreEqual (0, LeaveVariants (large), "#15");
+			Assert.AreEqual ("last", large [large.Length - 1], "#16");
+
+			object[] byRef = { "text", 3 };
+			LeaveVariantsRef (ref byRef, 2);
+			Assert.AreEqual (new object[] { "text", 3 }, byRef, "#17");
+			object[] none = null;
+			LeaveVariantsRef (ref none, 2);
+			LeaveVariantsOut (out none, 2);
+		}
+
 		[DllImport ("oleaut32")]
 		static extern int CreateErrorInfo (out IntPtr errorInfo);
 

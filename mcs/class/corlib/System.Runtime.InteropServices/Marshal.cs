@@ -640,6 +640,56 @@ namespace System.Runtime.InteropServices
 #endif
 		}
 
+		// The runtime calls the next two methods for the object[] parameters of native functions.
+		internal static unsafe IntPtr ObjectArrayToVariants (object[] array, bool copy)
+		{
+#if FULL_AOT_RUNTIME
+			throw new PlatformNotSupportedException ();
+#else
+			if (array == null)
+				return IntPtr.Zero;
+
+			Variant* variants = (Variant*)AllocCoTaskMem (checked (Math.Max (array.Length, 1) * sizeof (Variant)));
+			for (int i = 0; i < array.Length; i++)
+				variants [i] = new Variant ();
+			try {
+				for (int i = 0; copy && i < array.Length; i++)
+					GetNativeVariantForObject (array [i], (IntPtr)(variants + i));
+			} catch {
+				FreeVariants (variants, array.Length);
+				throw;
+			}
+			return (IntPtr)variants;
+#endif
+		}
+
+		internal static unsafe void VariantsToObjectArray (IntPtr native, object[] array, bool copy)
+		{
+#if FULL_AOT_RUNTIME
+			throw new PlatformNotSupportedException ();
+#else
+			if (native == IntPtr.Zero || array == null)
+				return;
+
+			Variant* variants = (Variant*)native;
+			try {
+				for (int i = 0; copy && i < array.Length; i++)
+					array [i] = GetObjectForNativeVariant ((IntPtr)(variants + i));
+			} finally {
+				FreeVariants (variants, array.Length);
+			}
+#endif
+		}
+
+#if !FULL_AOT_RUNTIME
+		static unsafe void FreeVariants (Variant* variants, int count)
+		{
+			for (int i = 0; i < count; i++)
+				variants [i].Clear ();
+			FreeCoTaskMem ((IntPtr)variants);
+		}
+#endif
+
 		public static void GetNativeVariantForObject<T> (T obj, IntPtr pDstNativeVariant) {
 			GetNativeVariantForObject ((object)obj, pDstNativeVariant);
 		}

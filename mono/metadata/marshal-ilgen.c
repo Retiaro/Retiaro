@@ -2464,6 +2464,44 @@ emit_lparray_size (MonoMethodBuilder *mb, EmitMarshalContext *m, MonoType *t, Mo
 	}
 }
 
+#ifndef DISABLE_COM
+static MonoMethod*
+mono_get_Marshal_ObjectArrayToVariants (void)
+{
+	MONO_STATIC_POINTER_INIT (MonoMethod, method)
+		ERROR_DECL (error);
+		method = mono_class_get_method_from_name_checked (mono_defaults.marshal_class, "ObjectArrayToVariants", 2, 0, error);
+		mono_error_assert_ok (error);
+	MONO_STATIC_POINTER_INIT_END (MonoMethod, method)
+
+	g_assert (method);
+	return method;
+}
+
+static MonoMethod*
+mono_get_Marshal_VariantsToObjectArray (void)
+{
+	MONO_STATIC_POINTER_INIT (MonoMethod, method)
+		ERROR_DECL (error);
+		method = mono_class_get_method_from_name_checked (mono_defaults.marshal_class, "VariantsToObjectArray", 3, 0, error);
+		mono_error_assert_ok (error);
+	MONO_STATIC_POINTER_INIT_END (MonoMethod, method)
+
+	g_assert (method);
+	return method;
+}
+
+/* The elements of an object[] are VARIANTs by default, whatever the type of the array passed is */
+static gboolean
+is_variant_array (MonoClass *eklass, MonoMarshalSpec *spec)
+{
+	if (eklass != mono_defaults.object_class)
+		return FALSE;
+	return !spec || spec->native != MONO_NATIVE_LPARRAY || spec->data.array_data.elem_type == 0 ||
+		spec->data.array_data.elem_type == MONO_NATIVE_MAX || spec->data.array_data.elem_type == MONO_NATIVE_STRUCT;
+}
+#endif
+
 static int
 emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 					MonoMarshalSpec *spec, 
@@ -2484,6 +2522,20 @@ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 	case MARSHAL_ACTION_CONV_IN:
 		*conv_arg_type = object_type;
 		conv_arg = mono_mb_add_local (mb, object_type);
+
+#ifndef DISABLE_COM
+		if (is_variant_array (eklass, spec)) {
+			*conv_arg_type = int_type;
+			conv_arg = mono_mb_add_local (mb, int_type);
+			mono_mb_emit_ldarg (mb, argnum);
+			if (t->byref)
+				mono_mb_emit_byte (mb, CEE_LDIND_REF);
+			mono_mb_emit_icon (mb, is_in (t));
+			mono_mb_emit_managed_call (mb, mono_get_Marshal_ObjectArrayToVariants (), NULL);
+			mono_mb_emit_stloc (mb, conv_arg);
+			break;
+		}
+#endif
 
 		if (m_class_is_blittable (eklass)) {
 			mono_mb_emit_ldarg (mb, argnum);
@@ -2629,6 +2681,18 @@ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 			/* Store into argument */
 			mono_mb_emit_byte (mb, CEE_STIND_REF);
 		}
+
+#ifndef DISABLE_COM
+		if (is_variant_array (eklass, spec)) {
+			mono_mb_emit_ldloc (mb, conv_arg);
+			mono_mb_emit_ldarg (mb, argnum);
+			if (t->byref)
+				mono_mb_emit_byte (mb, CEE_LDIND_REF);
+			mono_mb_emit_icon (mb, t->byref || (t->attrs & PARAM_ATTRIBUTE_OUT));
+			mono_mb_emit_managed_call (mb, mono_get_Marshal_VariantsToObjectArray (), NULL);
+			break;
+		}
+#endif
 
 		if (m_class_is_blittable (eklass)) {
 			mono_mb_emit_ldarg (mb, argnum);
