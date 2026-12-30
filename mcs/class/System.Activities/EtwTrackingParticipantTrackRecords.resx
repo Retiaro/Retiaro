@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Texts from CoreWF, https://github.com/dmetzgar/corewf (now https://github.com/UiPath/CoreWF),
+  commit 81103bf5496414a9f63d99a819fecf20969d4cb5, src/Microsoft.CoreWf/Strings/EventSource.resx.
+  Copyright (c) Microsoft. All rights reserved.
+  Copyright (c) 2016 Dustin Metzgar
+  Licensed under the MIT license. See THIRD-PARTY-NOTICES.TXT in the project root.
+  Changes: only the texts used by this library are kept.
+-->
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+</root>

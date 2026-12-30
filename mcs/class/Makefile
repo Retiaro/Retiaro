@@ -320,6 +320,7 @@ net_4_x_parallel_dirs = \
 	System.Web.Routing		\
 	System.Runtime.DurableInstancing \
 	Microsoft.VisualBasic.Activities.Compiler \
+	System.Activities \
 	System.IdentityModel		\
 	System.IdentityModel.Selectors	\
 	System.ServiceModel		\

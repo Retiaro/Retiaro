@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Texts from CoreWF, https://github.com/dmetzgar/corewf (now https://github.com/UiPath/CoreWF),
+  commit 81103bf5496414a9f63d99a819fecf20969d4cb5, src/Microsoft.CoreWf/Strings/EventSource.resx.
+  Copyright (c) Microsoft. All rights reserved.
+  Copyright (c) 2016 Dustin Metzgar
+  Licensed under the MIT license. See THIRD-PARTY-NOTICES.TXT in the project root.
+  Changes: only the texts used by this library are kept.
+-->
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="ActivityCompleted" xml:space="preserve">
+    <value>Activity '{0}', DisplayName: '{1}', InstanceId: '{2}' has completed in the '{3}' state.</value>
+  </data>
+  <data name="ActivityScheduled" xml:space="preserve">
+    <value>Parent Activity '{0}', DisplayName: '{1}', InstanceId: '{2}' scheduled child Activity '{3}', DisplayName: '{4}', InstanceId: '{5}'.</value>
+  </data>
+  <data name="BookmarkScopeInitialized" xml:space="preserve">
+    <value>The BookmarkScope that had TemporaryId: '{0}' has been initialized with Id: '{1}'.</value>
+  </data>
+  <data name="CompensationState" xml:space="preserve">
+    <value>CompensableActivity '{0}' is in the '{1}' state.</value>
+  </data>
+  <data name="CompleteBookmarkWorkItem" xml:space="preserve">
+    <value>A BookmarkWorkItem has completed for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'. BookmarkName: {3}, BookmarkScope: {4}.</value>
+  </data>
+  <data name="CompleteCancelActivityWorkItem" xml:space="preserve">
+    <value>A CancelActivityWorkItem has completed for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.</value>
+  </data>
+  <data name="CompleteCompletionWorkItem" xml:space="preserve">
+    <value>A CompletionWorkItem has completed for parent Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'. Completed Activity '{3}', DisplayName: '{4}', InstanceId: '{5}'.</value>
+  </data>
+  <data name="CompleteExecuteActivityWorkItem" xml:space="preserve">
+    <value>An ExecuteActivityWorkItem has completed for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.</value>
+  </data>
+  <data name="CompleteFaultWorkItem" xml:space="preserve">
+    <value>A FaultWorkItem has completed for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'. The exception was propagated from Activity '{3}', DisplayName: '{4}', InstanceId: '{5}'.</value>
+  </data>
+  <data name="CompleteRuntimeWorkItem" xml:space="preserve">
+    <value>A runtime work item has completed for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.</value>
+  </data>
+  <data name="CompleteTransactionContextWorkItem" xml:space="preserve">
+    <value>A TransactionContextWorkItem has completed for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.</value>
+  </data>
+  <data name="CreateBookmark" xml:space="preserve">
+    <value>A Bookmark has been created for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.  BookmarkName: {3}, BookmarkScope: {4}.</value>
+  </data>
+  <data name="CreateBookmarkScope" xml:space="preserve">
+    <value>A BookmarkScope has been created: {0}.</value>
+  </data>
+  <data name="EnterNoPersistBlock" xml:space="preserve">
+    <value>Entering a no persist block.</value>
+  </data>
+  <data name="ExitNoPersistBlock" xml:space="preserve">
+    <value>Exiting a no persist block.</value>
+  </data>
+  <data name="FlowchartEmpty" xml:space="preserve">
+    <value>Flowchart '{0}' - was executed with no Nodes.</value>
+  </data>
+  <data name="FlowchartNextNull" xml:space="preserve">
+    <value>Flowchart '{0}'/FlowStep - Next node is null. Flowchart execution will end.</value>
+  </data>
+  <data name="FlowchartStart" xml:space="preserve">
+    <value>Flowchart '{0}' - Start has been scheduled.</value>
+  </data>
+  <data name="FlowchartSwitchCase" xml:space="preserve">
+    <value>Flowchart '{0}'/FlowSwitch - Case '{1}' was selected.</value>
+  </data>
+  <data name="FlowchartSwitchCaseNotFound" xml:space="preserve">
+    <value>Flowchart '{0}'/FlowSwitch - could find neither a Case activity nor a Default Case matching the Expression result. Flowchart execution will end.</value>
+  </data>
+  <data name="FlowchartSwitchDefault" xml:space="preserve">
+    <value>Flowchart '{0}'/FlowSwitch - Default Case was selected.</value>
+  </data>
+  <data name="InArgumentBound" xml:space="preserve">
+    <value>In argument '{0}' on Activity '{1}', DisplayName: '{2}', InstanceId: '{3}' has been bound with value: {4}.</value>
+  </data>
+  <data name="InvokeMethodDoesNotUseAsyncPattern" xml:space="preserve">
+    <value>InvokeMethod '{0}' - method does not use asynchronous pattern.</value>
+  </data>
+  <data name="InvokeMethodIsNotStatic" xml:space="preserve">
+    <value>InvokeMethod '{0}' - method is not Static.</value>
+  </data>
+  <data name="InvokeMethodIsStatic" xml:space="preserve">
+    <value>InvokeMethod '{0}' - method is Static.</value>
+  </data>
+  <data name="InvokeMethodUseAsyncPattern" xml:space="preserve">
+    <value>InvokeMethod '{0}' - method uses asynchronous pattern of '{1}' and '{2}'.</value>
+  </data>
+  <data name="InvokedMethodThrewException" xml:space="preserve">
+    <value>An exception was thrown in the method called by the activity '{0}'. {1}</value>
+  </data>
+  <data name="RuntimeTransactionComplete" xml:space="preserve">
+    <value>The runtime transaction has completed with the state '{0}'.</value>
+  </data>
+  <data name="RuntimeTransactionCompletionRequested" xml:space="preserve">
+    <value>Activity '{0}', DisplayName: '{1}', InstanceId: '{2}' has scheduled completion of the runtime transaction.</value>
+  </data>
+  <data name="RuntimeTransactionSet" xml:space="preserve">
+    <value>The runtime transaction has been set by Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.  Execution isolated to Activity '{3}', DisplayName: '{4}', InstanceId: '{5}'.</value>
+  </data>
+  <data name="ScheduleBookmarkWorkItem" xml:space="preserve">
+    <value>A BookmarkWorkItem has been scheduled for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.  BookmarkName: {3}, BookmarkScope: {4}.</value>
+  </data>
+  <data name="ScheduleCancelActivityWorkItem" xml:space="preserve">
+    <value>A CancelActivityWorkItem has been scheduled for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.</value>
+  </data>
+  <data name="ScheduleCompletionWorkItem" xml:space="preserve">
+    <value>A CompletionWorkItem has been scheduled for parent Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.  Completed Activity '{3}', DisplayName: '{4}', InstanceId: '{5}'.</value>
+  </data>
+  <data name="ScheduleExecuteActivityWorkItem" xml:space="preserve">
+    <value>An ExecuteActivityWorkItem has been scheduled for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.</value>
+  </data>
+  <data name="ScheduleFaultWorkItem" xml:space="preserve">
+    <value>A FaultWorkItem has been scheduled for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.  The exception was propagated from Activity '{3}', DisplayName: '{4}', InstanceId: '{5}'.</value>
+  </data>
+  <data name="ScheduleRuntimeWorkItem" xml:space="preserve">
+    <value>A runtime work item has been scheduled for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.</value>
+  </data>
+  <data name="ScheduleTransactionContextWorkItem" xml:space="preserve">
+    <value>A TransactionContextWorkItem has been scheduled for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.</value>
+  </data>
+  <data name="StartBookmarkWorkItem" xml:space="preserve">
+    <value>Starting execution of a BookmarkWorkItem for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.  BookmarkName: {3}, BookmarkScope: {4}.</value>
+  </data>
+  <data name="StartCancelActivityWorkItem" xml:space="preserve">
+    <value>Starting execution of a CancelActivityWorkItem for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.</value>
+  </data>
+  <data name="StartCompletionWorkItem" xml:space="preserve">
+    <value>Starting execution of a CompletionWorkItem for parent Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'. Completed Activity '{3}', DisplayName: '{4}', InstanceId: '{5}'.</value>
+  </data>
+  <data name="StartExecuteActivityWorkItem" xml:space="preserve">
+    <value>Starting execution of an ExecuteActivityWorkItem for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.</value>
+  </data>
+  <data name="StartFaultWorkItem" xml:space="preserve">
+    <value>Starting execution of a FaultWorkItem for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.  The exception was propagated from Activity '{3}', DisplayName: '{4}', InstanceId: '{5}'.</value>
+  </data>
+  <data name="StartRuntimeWorkItem" xml:space="preserve">
+    <value>Starting execution of a runtime work item for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.</value>
+  </data>
+  <data name="StartTransactionContextWorkItem" xml:space="preserve">
+    <value>Starting execution of a TransactionContextWorkItem for Activity '{0}', DisplayName: '{1}', InstanceId: '{2}'.</value>
+  </data>
+  <data name="SwitchCaseNotFound" xml:space="preserve">
+    <value>The Switch activity '{0}' could not find a Case activity matching the Expression result.</value>
+  </data>
+  <data name="TrackingDataExtracted" xml:space="preserve">
+    <value>Tracking data {0} extracted in activity {1}.</value>
+  </data>
+  <data name="TrackingRecordRaised" xml:space="preserve">
+    <value>Tracking Record {0} raised to {1}.</value>
+  </data>
+  <data name="TryCatchExceptionDuringCancelation" xml:space="preserve">
+    <value>A child activity of the TryCatch activity '{0}' has thrown an exception during cancelation.</value>
+  </data>
+  <data name="TryCatchExceptionFromCatchOrFinally" xml:space="preserve">
+    <value>A Catch or Finally activity that is associated with the TryCatch activity '{0}' has thrown an exception.</value>
+  </data>
+  <data name="TryCatchExceptionFromTry" xml:space="preserve">
+    <value>The TryCatch activity '{0}' has caught an exception of type '{1}'.</value>
+  </data>
+  <data name="WorkflowActivityResume" xml:space="preserve">
+    <value>WorkflowInstance Id: '{0}' E2E Activity</value>
+  </data>
+  <data name="WorkflowActivityStart" xml:space="preserve">
+    <value>WorkflowInstance Id: '{0}' E2E Activity</value>
+  </data>
+  <data name="WorkflowActivityStop" xml:space="preserve">
+    <value>WorkflowInstance Id: '{0}' E2E Activity</value>
+  </data>
+  <data name="WorkflowActivitySuspend" xml:space="preserve">
+    <value>WorkflowInstance Id: '{0}' E2E Activity</value>
+  </data>
+  <data name="WorkflowApplicationCompleted" xml:space="preserve">
+    <value>WorkflowInstance Id: '{0}' has completed in the Closed state.</value>
+  </data>
+  <data name="WorkflowApplicationIdled" xml:space="preserve">
+    <value>WorkflowApplication Id: '{0}' went idle.</value>
+  </data>
+  <data name="WorkflowApplicationPersistableIdle" xml:space="preserve">
+    <value>WorkflowApplication Id: '{0}' is idle and persistable.  The following action will be taken: {1}.</value>
+  </data>
+  <data name="WorkflowApplicationPersisted" xml:space="preserve">
+    <value>WorkflowApplication Id: '{0}' was Persisted.</value>
+  </data>
+  <data name="WorkflowApplicationTerminated" xml:space="preserve">
+    <value>WorkflowApplication Id: '{0}' was terminated. It has completed in the Faulted state with an exception.</value>
+  </data>
+  <data name="WorkflowApplicationUnhandledException" xml:space="preserve">
+    <value>WorkflowInstance Id: '{0}' has encountered an unhandled exception.  The exception originated from Activity '{1}', DisplayName: '{2}'.  The following action will be taken: {3}.</value>
+  </data>
+  <data name="WorkflowApplicationUnloaded" xml:space="preserve">
+    <value>WorkflowInstance Id: '{0}' was Unloaded.</value>
+  </data>
+  <data name="WorkflowInstanceAborted" xml:space="preserve">
+    <value>WorkflowInstance Id: '{0}' was aborted with an exception.</value>
+  </data>
+  <data name="WorkflowInstanceCanceled" xml:space="preserve">
+    <value>WorkflowInstance Id: '{0}' has completed in the Canceled state.</value>
+  </data>
+</root>
