@@ -28,6 +28,7 @@
 //
 
 using System.Globalization;
+using System;
 using System.Runtime.InteropServices;
 using Mono.Security.Cryptography;
 
@@ -76,6 +77,9 @@ namespace System.Security.Cryptography {
 				throw new ArgumentNullException ("rgbHash");
 			if (rgbSignature == null)
 				throw new ArgumentNullException ("rgbSignature");
+
+			if (RSAPKCS1SignatureFormatter.OverridesHashMethod (rsa, "VerifyHash", typeof (byte[]), typeof (byte[]), typeof (HashAlgorithmName), typeof (RSASignaturePadding)))
+				return rsa.VerifyHash (rgbHash, rgbSignature, Utils.OidToHashAlgorithmName (CryptoConfig.MapNameToOID (hashName)), RSASignaturePadding.Pkcs1);
 
 			return PKCS1.Verify_v15 (rsa, hashName, rgbHash, rgbSignature);
 		}

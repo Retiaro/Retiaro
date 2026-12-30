@@ -165,6 +165,30 @@ namespace MonoTests.System.Security.Cryptography {
 
 		// EC P-256 key and its certificate, made with OpenSSL only for this test
 		[Test]
+		public void RSACng_SignatureFormatter ()
+		{
+			using (var rsa = new RSACng (1024))
+			using (var other = new RSACryptoServiceProvider ())
+			using (var sha256 = SHA256.Create ()) {
+				var hash = sha256.ComputeHash (new byte [] { 1, 2, 3 });
+				var formatter = new RSAPKCS1SignatureFormatter (rsa);
+				formatter.SetHashAlgorithm ("SHA256");
+				var signature = formatter.CreateSignature (hash);
+				other.ImportParameters (rsa.ExportParameters (false));
+				Assert.IsTrue (other.VerifyHash (hash, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1), "other class");
+
+				var deformatter = new RSAPKCS1SignatureDeformatter (rsa);
+				deformatter.SetHashAlgorithm ("SHA256");
+				Assert.IsTrue (deformatter.VerifySignature (hash, signature), "valid");
+				signature [5] ^= 1;
+				Assert.IsFalse (deformatter.VerifySignature (hash, signature), "damaged signature");
+				signature [5] ^= 1;
+				hash [0] ^= 1;
+				Assert.IsFalse (deformatter.VerifySignature (hash, signature), "other hash");
+			}
+		}
+
+		[Test]
 		public void CngKey_Named ()
 		{
 			string name = "CngTest-" + Guid.NewGuid ();

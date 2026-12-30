@@ -27,6 +27,7 @@
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 
+using System;
 using System.Runtime.InteropServices;
 using Mono.Security.Cryptography;
 
@@ -60,7 +61,15 @@ namespace System.Security.Cryptography {
 			if (rgbHash == null)
 				throw new ArgumentNullException ("rgbHash");
 
+			if (OverridesHashMethod (rsa, "SignHash", typeof (byte[]), typeof (HashAlgorithmName), typeof (RSASignaturePadding)))
+				return rsa.SignHash (rgbHash, Utils.OidToHashAlgorithmName (CryptoConfig.MapNameToOID (hash)), RSASignaturePadding.Pkcs1);
+
 			return PKCS1.Sign_v15 (rsa, hash, rgbHash);
+		}
+
+		internal static bool OverridesHashMethod (RSA rsa, string name, params Type[] parameters)
+		{
+			return !(rsa is RSACryptoServiceProvider) && !(rsa is RSAManaged) && Utils.DoesRsaKeyOverride (rsa, name, parameters);
 		}
 	
 		public override void SetHashAlgorithm (string strName) 
