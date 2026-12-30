@@ -629,16 +629,23 @@ static gint32
 mono_marshal_set_domain_by_id (gint32 id, MonoBoolean push)
 {
 	MonoDomain *current_domain = mono_domain_get ();
-	MonoDomain *domain = mono_domain_get_by_id (id);
+	MonoDomain *domain;
+
+	if (push) {
+		if (!mono_domain_push_ref_by_id (id, &domain))
+			domain = NULL;
+	} else {
+		domain = mono_domain_get_by_id (id);
+	}
 
 	if (!domain || !mono_domain_set_fast (domain, FALSE)) {
+		if (push && domain)
+			mono_thread_pop_appdomain_ref ();
 		mono_set_pending_exception (mono_get_exception_appdomain_unloaded ());
 		return 0;
 	}
 
-	if (push)
-		mono_thread_push_appdomain_ref (domain);
-	else
+	if (!push)
 		mono_thread_pop_appdomain_ref ();
 
 	return current_domain->domain_id;
@@ -685,8 +692,8 @@ mono_marshal_check_domain_image (gint32 domain_id, MonoImage *image)
 	MonoAssembly* ass;
 	GSList *tmp;
 	
-	MonoDomain *domain = mono_domain_get_by_id (domain_id);
-	if (!domain)
+	MonoDomain *domain;
+	if (!mono_domain_push_ref_by_id (domain_id, &domain))
 		return FALSE;
 	
 	mono_domain_assemblies_lock (domain);
@@ -696,6 +703,7 @@ mono_marshal_check_domain_image (gint32 domain_id, MonoImage *image)
 			break;
 	}
 	mono_domain_assemblies_unlock (domain);
+	mono_thread_pop_appdomain_ref ();
 	
 	return tmp != NULL;
 }

@@ -2748,18 +2748,14 @@ void
 ves_icall_System_AppDomain_InternalPushDomainRefByID (gint32 domain_id, MonoError *error)
 {
 	error_init (error);
-	MonoDomain *domain = mono_domain_get_by_id (domain_id);
+	MonoDomain *domain;
 
-	if (!domain) {
-		/* 
-		 * Raise an exception to prevent the managed code from executing a pop
-		 * later.
-		 */
+	/* 
+	 * Raise an exception to prevent the managed code from executing a pop
+	 * later.
+	 */
+	if (!mono_domain_push_ref_by_id (domain_id, &domain))
 		mono_error_set_appdomain_unloaded (error);
-		return;
-	}
-
-	mono_thread_push_appdomain_ref (domain);
 }
 
 void
@@ -3110,7 +3106,7 @@ mono_domain_try_unload (MonoDomain *domain, MonoObject **exc)
 	thread_data->refcount = 2; /*Must be 2: unload thread + initiator */
 
 	/*The managed callback finished successfully, now we start tearing down the appdomain*/
-	domain->state = MONO_APPDOMAIN_UNLOADING;
+	mono_domain_set_unloading (domain);
 	/* 
 	 * First we create a separate thread for unloading, since
 	 * we might have to abort some threads, including the current one.

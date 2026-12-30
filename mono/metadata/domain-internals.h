@@ -663,6 +663,12 @@ mono_runtime_install_appctx_properties (void);
 gboolean 
 mono_domain_set_fast (MonoDomain *domain, gboolean force);
 
+gboolean
+mono_domain_push_ref_by_id (gint32 domainid, MonoDomain **domain);
+
+void
+mono_domain_set_unloading (MonoDomain *domain);
+
 MonoAssemblyLoadContext *
 mono_domain_default_alc (MonoDomain *domain);
 

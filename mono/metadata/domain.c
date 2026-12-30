@@ -1284,6 +1284,32 @@ mono_domain_get_by_id (gint32 domainid)
 	return domain;
 }
 
+gboolean
+mono_domain_push_ref_by_id (gint32 domainid, MonoDomain **domain)
+{
+	gboolean result = FALSE;
+
+	MONO_ENTER_GC_UNSAFE;
+	mono_appdomains_lock ();
+	*domain = domainid < appdomain_list_size ? appdomains_list [domainid] : NULL;
+	if (*domain && (*domain == mono_domain_get () || !mono_domain_is_unloading (*domain) ||
+			mono_thread_internal_has_appdomain_ref (mono_thread_internal_current (), *domain))) {
+		mono_thread_push_appdomain_ref (*domain);
+		result = TRUE;
+	}
+	mono_appdomains_unlock ();
+	MONO_EXIT_GC_UNSAFE;
+	return result;
+}
+
+void
+mono_domain_set_unloading (MonoDomain *domain)
+{
+	mono_appdomains_lock ();
+	domain->state = MONO_APPDOMAIN_UNLOADING;
+	mono_appdomains_unlock ();
+}
+
 /**
  * mono_domain_get_id:
  *

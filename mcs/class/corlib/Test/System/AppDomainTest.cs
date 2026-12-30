@@ -43,6 +43,7 @@ using System.Security;
 using System.Security.Permissions;
 using System.Security.Policy;
 using System.Security.Principal;
+using System.Threading;
 
 namespace MonoTests.System
 {
@@ -3133,6 +3134,57 @@ namespace MonoTests.System
 			var codeBaseFromShadowCopy = tester.LoadAndGetName ("TestAssembly");
 			var expected = Assembly.LoadFrom (Path.Combine (tempDir, "TestAssembly.dll"));
 			Assert.AreEqual (expected.GetName ().CodeBase, codeBaseFromShadowCopy);
+		}
+
+		class UnloadTarget : MarshalByRefObject
+		{
+			public int Increment (int value)
+			{
+				return value + 1;
+			}
+		}
+
+		[Test]
+		public void CallsDuringUnload ()
+		{
+			int calls = 0, refused = 0, unexpected = 0;
+			for (int i = 0; i < 40; i++) {
+				AppDomain domain = AppDomain.CreateDomain ("CallsDuringUnload" + i, null, AppDomain.CurrentDomain.SetupInformation);
+				UnloadTarget target = (UnloadTarget) domain.CreateInstanceAndUnwrap (typeof (UnloadTarget).Assembly.FullName, typeof (UnloadTarget).FullName);
+				bool stop = false;
+				Thread[] threads = new Thread [4];
+				for (int j = 0; j < threads.Length; j++) {
+					threads [j] = new Thread (() => {
+						while (!Volatile.Read (ref stop)) {
+							try {
+								if (target.Increment (1) == 2)
+									Interlocked.Increment (ref calls);
+								else
+									Interlocked.Increment (ref unexpected);
+							} catch (AppDomainUnloadedException) {
+								Interlocked.Increment (ref refused);
+								Thread.Sleep (1);
+							} catch (ThreadAbortException) {
+								Thread.ResetAbort ();
+							} catch (TargetInvocationException e) when (e.InnerException is ThreadAbortException) {
+							} catch (Exception) {
+								Interlocked.Increment (ref unexpected);
+							}
+						}
+					});
+					threads [j].IsBackground = true;
+					threads [j].Start ();
+				}
+				Thread.Sleep (5);
+				AppDomain.Unload (domain);
+				Thread.Sleep (5);
+				Volatile.Write (ref stop, true);
+				foreach (Thread thread in threads)
+					Assert.IsTrue (thread.Join (10000), "#1");
+			}
+			Assert.AreEqual (0, unexpected, "#2");
+			Assert.AreNotEqual (0, calls, "#3");
+			Assert.AreNotEqual (0, refused, "#4");
 		}
 
 		[Test]
