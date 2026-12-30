@@ -123,7 +123,7 @@ namespace MonoTests.System.Configuration {
 			settings.Add ("new", "exe");
 			config.Save (ConfigurationSaveMode.Modified);
 			string saved = File.ReadAllText (map.ExeConfigFilename);
-			StringAssert.Contains ("\"new\"", saved, "#8");
+			Assert.IsTrue (saved.Contains ("\"new\""), "#8");
 			Assert.IsFalse (saved.Contains ("\"m\""), "#9");
 		}
 
@@ -165,7 +165,7 @@ namespace MonoTests.System.Configuration {
 			SysConfig config = OpenMapped (SomeSections, "<!-- kept --><appSettings/>", out file);
 			Assert.AreEqual (0, config.AppSettings.Settings.Count, "#1");
 			config.Save (ConfigurationSaveMode.Modified);
-			StringAssert.Contains ("<!-- kept -->", File.ReadAllText (file), "#2");
+			Assert.IsTrue (File.ReadAllText (file).Contains ("<!-- kept -->"), "#2");
 		}
 
 		[Test]
