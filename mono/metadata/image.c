@@ -2087,7 +2087,7 @@ mono_image_open_from_data (char *data, guint32 data_len, gboolean need_copy, Mon
 static MonoImageStorage *
 mono_image_storage_open_from_module_handle (HMODULE module_handle, const char *fname, gboolean has_entry_point)
 {
-	char *key = g_strdup (fname);
+	char *key = g_strdup_printf ("module-%s", fname);
 	MonoImageStorage *published_storage = NULL;
 	if (mono_image_storage_tryaddref (key, &published_storage)) {
 		g_free (key);

@@ -121,6 +121,25 @@ namespace MonoTests.System.Reflection
 		}
 
 		[Test]
+		public void ReflectionOnlyLoadFromThenLoadFrom ()
+		{
+			string file = Path.Combine (Path.GetTempPath (), "AssemblyTest-" + Guid.NewGuid ().ToString ("N") + ".dll");
+			AssemblyName name = new AssemblyName (Path.GetFileNameWithoutExtension (file));
+			AssemblyBuilder builder = AppDomain.CurrentDomain.DefineDynamicAssembly (name, AssemblyBuilderAccess.Save, Path.GetDirectoryName (file));
+			builder.DefineDynamicModule (name.Name, Path.GetFileName (file)).DefineType ("T", TypeAttributes.Public, typeof (MarshalByRefObject)).CreateType ();
+			builder.Save (Path.GetFileName (file));
+
+			Assert.IsTrue (Assembly.ReflectionOnlyLoadFrom (file).ReflectionOnly, "#1");
+			Assert.IsFalse (Assembly.LoadFrom (file).ReflectionOnly, "#2");
+			AppDomain domain = AppDomain.CreateDomain ("ReflectionOnlyLoadFromThenLoadFrom", null, AppDomain.CurrentDomain.SetupInformation);
+			try {
+				Assert.IsNotNull (domain.CreateInstanceFrom (file, "T"), "#3");
+			} finally {
+				AppDomain.Unload (domain);
+			}
+		}
+
+		[Test]
 		[ExpectedException (typeof (ArgumentException))]
 		public void GetType_Invalid_RefArray () {
 			typeof (int).Assembly.GetType ("System.Int32&[]", true, true);
