@@ -27,15 +27,7 @@ namespace System.Data.SqlClient.SNI
             Debug.Assert(!string.IsNullOrWhiteSpace(instanceName), "instanceName should not be null, empty, or whitespace");
 
             byte[] instanceInfoRequest = CreateInstanceInfoRequest(instanceName);
-            byte[] responsePacket = null;
-            try
-            {
-                responsePacket = SendUDPRequest(browserHostName, SqlServerBrowserPort, instanceInfoRequest);
-            }
-            catch (SocketException se)
-            {
-                throw new Exception(SQLMessage.SqlServerBrowserNotAccessible(), se);
-            }
+            byte[] responsePacket = SendUDPRequest(browserHostName, SqlServerBrowserPort, instanceInfoRequest);
 
             const byte SvrResp = 0x05;
             if (responsePacket == null || responsePacket.Length <= 3 || responsePacket[0] != SvrResp ||
@@ -149,9 +141,16 @@ namespace System.Data.SqlClient.SNI
             {
                 Task<int> sendTask = client.SendAsync(requestPacket, requestPacket.Length, browserHostname, port);
                 Task<UdpReceiveResult> receiveTask = null;
-                if (sendTask.Wait(sendTimeOutMs) && (receiveTask = client.ReceiveAsync()).Wait(receiveTimeOutMs))
+                try
                 {
-                    responsePacket = receiveTask.Result.Buffer;
+                    if (sendTask.Wait(sendTimeOutMs) && (receiveTask = client.ReceiveAsync()).Wait(receiveTimeOutMs))
+                    {
+                        responsePacket = receiveTask.Result.Buffer;
+                    }
+                }
+                catch (AggregateException ae) when (ae.InnerException is SocketException)
+                {
+                    throw ae.InnerException;
                 }
             }
 

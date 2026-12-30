@@ -1184,6 +1184,34 @@ namespace MonoTests.System.Data.SqlClient
 				Assert.IsNotNull (ex.Message, "#B4");
 			}
 		}
+
+		static SqlException OpenError (string dataSource)
+		{
+			using (var cn = new SqlConnection ("Integrated Security=true;Pooling=false;Connect Timeout=2;ConnectRetryCount=0;Data Source=" + dataSource)) {
+				try {
+					cn.Open ();
+				} catch (SqlException ex) {
+					return ex;
+				}
+			}
+			Assert.Fail ("The connection to " + dataSource + " did not fail");
+			return null;
+		}
+
+		// Name of an instance that does not exist
+		static string NewInstance ()
+		{
+			return "T" + Guid.NewGuid ().ToString ("N").Substring (0, 12);
+		}
+
+		[Test]
+		public void Open_MissingInstance ()
+		{
+			SqlException ex = OpenError (".\\" + NewInstance ());
+			Assert.AreEqual (-1, ex.Number, "#1");
+			Assert.AreEqual (20, ex.Class, "#2");
+			Assert.IsNull (ex.InnerException, "#3");
+		}
 	}
 }
 

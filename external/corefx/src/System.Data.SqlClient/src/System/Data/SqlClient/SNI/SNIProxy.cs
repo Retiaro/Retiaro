@@ -401,7 +401,9 @@ namespace System.Data.SqlClient.SNI
                 }
                 catch (SocketException se)
                 {
-                    SNILoadHandle.SingletonInstance.LastError = new SNIError(SNIProviders.TCP_PROV, SNICommon.InvalidConnStringError, se);
+                    SNILoadHandle.SingletonInstance.LastError = isAdminConnection ?
+                            new SNIError(SNIProviders.TCP_PROV, SNICommon.InvalidConnStringError, se) :
+                            new SNIError(SNIProviders.INVALID_PROV, uint.MaxValue, SNICommon.ErrorLocatingServerInstance, string.Empty);
                     return null;
                 }
             }
