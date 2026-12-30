@@ -1273,6 +1273,63 @@ namespace MonoTests.System.Runtime.InteropServices
 			return objResult;
 		}
 #endif
+
+#if !MOBILE
+		[DllImport ("ole32", EntryPoint = "CreateBindCtx")]
+		static extern int CreateBindCtxRef (int reserved, [MarshalAs (UnmanagedType.Interface)] ref object bindCtx);
+
+		[DllImport ("ole32", EntryPoint = "CreateBindCtx")]
+		static extern int CreateBindCtxInOut (int reserved, [In, Out, MarshalAs (UnmanagedType.Interface)] ref object bindCtx);
+
+		// takes no parameter, so it leaves the pointer alone
+		[DllImport ("kernel32", EntryPoint = "GetTickCount", CallingConvention = CallingConvention.Cdecl)]
+		static extern int LeaveRef ([MarshalAs (UnmanagedType.Interface)] ref object obj);
+
+		[DllImport ("kernel32", EntryPoint = "GetTickCount", CallingConvention = CallingConvention.Cdecl)]
+		static extern int LeaveInOut ([In, Out, MarshalAs (UnmanagedType.Interface)] ref object obj);
+
+		static int GetRefCount (object obj)
+		{
+			IntPtr unknown = Marshal.GetIUnknownForObject (obj);
+			return Marshal.Release (unknown);
+		}
+
+		[Test]
+		public void RefInterfaceParameter ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("COM needs Windows.");
+
+			object obj = null;
+			Assert.AreEqual (0, CreateBindCtxRef (0, ref obj), "#1");
+			Assert.IsTrue (obj is global::System.Runtime.InteropServices.ComTypes.IBindCtx, "#2");
+
+			object same = obj;
+			int count = GetRefCount (obj);
+			LeaveRef (ref same);
+			Assert.AreSame (obj, same, "#3");
+			Assert.AreEqual (count, GetRefCount (obj), "#4");
+			LeaveInOut (ref same);
+			Assert.AreSame (obj, same, "#5");
+			Assert.AreEqual (count, GetRefCount (obj), "#6");
+
+			object other = null;
+			Assert.AreEqual (0, CreateBindCtxInOut (0, ref other), "#7");
+			Assert.IsTrue (other is global::System.Runtime.InteropServices.ComTypes.IBindCtx, "#8");
+			Assert.AreNotSame (obj, other, "#9");
+
+			object nothing = null;
+			LeaveRef (ref nothing);
+			Assert.IsNull (nothing, "#10");
+
+			object managed = new object ();
+			object sameManaged = managed;
+			LeaveRef (ref sameManaged);
+			Assert.AreSame (managed, sameManaged, "#11");
+			Assert.AreEqual (0, CreateBindCtxRef (0, ref sameManaged), "#12");
+			Assert.IsTrue (sameManaged is global::System.Runtime.InteropServices.ComTypes.IBindCtx, "#13");
+		}
+#endif
 	}
 #if !MOBILE
 	[ComImport()]

@@ -1432,6 +1432,9 @@ mono_cominterop_emit_marshal_com_interface (EmitMarshalContext *m, int argnum,
 {
 	MonoMethodBuilder *mb = m->mb;
 	MonoClass *klass = t->data.klass;
+	/* From managed to native code, a "ref" parameter goes both ways, like one that has both [In] and [Out] */
+	const gboolean has_in = (t->attrs & PARAM_ATTRIBUTE_IN) || !(t->attrs & PARAM_ATTRIBUTE_OUT);
+	const gboolean has_out = t->byref && ((t->attrs & PARAM_ATTRIBUTE_OUT) || !(t->attrs & PARAM_ATTRIBUTE_IN));
 	ERROR_DECL (error);
 
 	MONO_STATIC_POINTER_INIT (MonoMethod, get_object_for_iunknown)
@@ -1459,6 +1462,11 @@ mono_cominterop_emit_marshal_com_interface (EmitMarshalContext *m, int argnum,
 		mono_error_assert_ok (error);
 	MONO_STATIC_POINTER_INIT_END (MonoMethod, marshal_release)
 
+	MONO_STATIC_POINTER_INIT (MonoMethod, marshal_addref)
+		marshal_addref = mono_class_get_method_from_name_checked (mono_defaults.marshal_class, "AddRef", 1, 0, error);
+		mono_error_assert_ok (error);
+	MONO_STATIC_POINTER_INIT_END (MonoMethod, marshal_addref)
+
 
 #ifdef DISABLE_JIT
 	switch (action) {
@@ -1484,7 +1492,7 @@ mono_cominterop_emit_marshal_com_interface (EmitMarshalContext *m, int argnum,
 		mono_mb_emit_stloc (mb, conv_arg);	
 
 		/* we dont need any conversions for out parameters */
-		if (t->byref && t->attrs & PARAM_ATTRIBUTE_OUT)
+		if (t->byref && !has_in)
 			break;
 
 		mono_mb_emit_ldarg (mb, argnum);	
@@ -1511,12 +1519,18 @@ mono_cominterop_emit_marshal_com_interface (EmitMarshalContext *m, int argnum,
 		else
 			g_assert_not_reached ();
 		mono_mb_emit_stloc (mb, conv_arg);
+		if (has_out) {
+			/* the callee may replace the pointer, so it must own a reference; MARSHAL_ACTION_CONV_OUT releases what is left */
+			mono_mb_emit_ldloc (mb, conv_arg);
+			mono_mb_emit_managed_call (mb, marshal_addref, NULL);
+			mono_mb_emit_byte (mb, CEE_POP);
+		}
 		mono_mb_patch_short_branch (mb, pos_null);
 		break;
 	}
 
 	case MARSHAL_ACTION_CONV_OUT: {
-		if (t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT)) {
+		if (has_out) {
 			int ccw_obj;
 			guint32 pos_null = 0, pos_ccw = 0, pos_end = 0;
 			ccw_obj = mono_mb_add_local (mb, mono_get_object_type ());
