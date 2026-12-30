@@ -143,7 +143,12 @@ namespace System.Net
 
 			Exception connectException = null;
 
-			foreach (IPAddress address in hostEntry.AddressList) {
+			// Start with the address that worked the last time, like .NET Framework.
+			IPAddress[] addresses = hostEntry.AddressList;
+			int first = Math.Max (Array.IndexOf (addresses, ServicePoint.LastAddress), 0);
+
+			for (int i = 0; i < addresses.Length; i++) {
+				IPAddress address = addresses [(first + i) % addresses.Length];
 				operation.ThrowIfDisposed (cancellationToken);
 
 				try {
@@ -192,8 +197,10 @@ namespace System.Net
 					}
 				}
 
-				if (socket != null)
+				if (socket != null) {
+					ServicePoint.LastAddress = address;
 					return;
+				}
 			}
 
 			if (connectException == null)

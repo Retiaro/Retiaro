@@ -240,6 +240,8 @@ namespace System.Net
 			}
 		}
 
+		internal IPAddress LastAddress { get; set; }
+
 		internal IPHostEntry HostEntry {
 			get {
 				lock (hostE) {
@@ -265,6 +267,7 @@ namespace System.Net
 						return host;
 
 					lastDnsResolve = DateTime.UtcNow;
+					LastAddress = null;
 
 					try {
 						host = Dns.GetHostEntry (uriHost);

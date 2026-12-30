@@ -11,10 +11,13 @@
 using NUnit.Framework;
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace MonoTests.System.Net
 {
@@ -217,6 +220,55 @@ public class ServicePointTest
 				"object when DnsRefreshTimeout is reached.");
 #endif
 	}
+
+#if !FEATURE_NO_BSD_SOCKETS
+	static void Serve (TcpListener listener, int count)
+	{
+		for (int i = 0; i < count; i++) {
+			using (TcpClient client = listener.AcceptTcpClient ())
+			using (var reader = new StreamReader (client.GetStream ()))
+			using (var writer = new StreamWriter (client.GetStream ())) {
+				while (!string.IsNullOrEmpty (reader.ReadLine ())) {
+				}
+				writer.Write ("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+				writer.Flush ();
+			}
+		}
+	}
+
+	[Test]
+	public void NewConnectionsUseTheAddressThatWorked ()
+	{
+		// Only 127.0.0.1 listens.
+		if (Dns.GetHostEntry ("localhost").AddressList [0].AddressFamily != AddressFamily.InterNetworkV6)
+			Assert.Ignore ("localhost is not ::1 first.");
+		int refresh = ServicePointManager.DnsRefreshTimeout;
+		ServicePointManager.DnsRefreshTimeout = 120000;
+		var listener = new TcpListener (IPAddress.Loopback, 0);
+		listener.Start ();
+		try {
+			Task server = Task.Run (() => Serve (listener, 2));
+			var addresses = new List<IPAddress> ();
+			for (int i = 0; i < 2; i++) {
+				addresses.Clear ();
+				var request = (HttpWebRequest) WebRequest.Create ("http://localhost:" + ((IPEndPoint) listener.LocalEndpoint).Port + "/");
+				request.Proxy = null;
+				request.KeepAlive = false;
+				request.Timeout = 20000;
+				request.ServicePoint.BindIPEndPointDelegate = (point, remote, retry) => {
+					addresses.Add (remote.Address);
+					return null;
+				};
+				request.GetResponse ().Close ();
+			}
+			Assert.AreEqual (new [] { IPAddress.Loopback }, addresses.ToArray ());
+			Assert.IsTrue (server.Wait (20000), "server");
+		} finally {
+			ServicePointManager.DnsRefreshTimeout = refresh;
+			listener.Stop ();
+		}
+	}
+#endif
 
 // Debug code not used now, but could be useful later
 /*
