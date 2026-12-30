@@ -76,6 +76,9 @@ is_out (const MonoType *t)
 static GENERATE_GET_CLASS_WITH_CACHE (fixed_buffer_attribute, "System.Runtime.CompilerServices", "FixedBufferAttribute");
 static GENERATE_GET_CLASS_WITH_CACHE (arg_iterator, "System", "ArgIterator");
 static GENERATE_GET_CLASS_WITH_CACHE (date_time, "System", "DateTime");
+
+static void
+emit_string_free_icall (MonoMethodBuilder *mb, MonoMarshalConv conv);
 static GENERATE_TRY_GET_CLASS_WITH_CACHE (icustom_marshaler, "System.Runtime.InteropServices", "ICustomMarshaler");
 static GENERATE_TRY_GET_CLASS_WITH_CACHE (marshal, "System.Runtime.InteropServices", "Marshal");
 
@@ -2569,11 +2572,17 @@ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 			if (is_string) {
 				int stind_op;
 				mono_mb_emit_ldloc (mb, dest_ptr);
-				mono_mb_emit_ldloc (mb, src_var);
-				mono_mb_emit_ldloc (mb, index_var);
-				mono_mb_emit_byte (mb, CEE_LDELEM_REF);
-				mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
-				mono_mb_emit_byte (mb, stind_op);
+				if (eklass == mono_defaults.string_class && !t->byref && !is_in (t)) {
+					mono_mb_emit_byte (mb, CEE_LDC_I4_0);
+					mono_mb_emit_byte (mb, CEE_CONV_I);
+					mono_mb_emit_byte (mb, CEE_STIND_I);
+				} else {
+					mono_mb_emit_ldloc (mb, src_var);
+					mono_mb_emit_ldloc (mb, index_var);
+					mono_mb_emit_byte (mb, CEE_LDELEM_REF);
+					mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
+					mono_mb_emit_byte (mb, stind_op);
+				}
 			} else {
 				/* set the src_ptr */
 				mono_mb_emit_ldloc (mb, src_var);
@@ -2708,7 +2717,7 @@ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 					mono_mb_emit_ldloc (mb, src_ptr);
 					mono_mb_emit_byte (mb, CEE_LDIND_I);
 
-					mono_mb_emit_icall (mb, mono_marshal_free);
+					emit_string_free_icall (mb, conv);
 				}
 			}
 			else {

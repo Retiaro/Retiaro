@@ -1111,6 +1111,11 @@ cominterop_get_native_wrapper_adjusted (MonoMethod *method)
 
 	if (method->iflags & METHOD_IMPL_ATTRIBUTE_PRESERVE_SIG) {
 		// move return spec to last param
+		} else if (mspecs[mspec_index]->native == MONO_NATIVE_LPARRAY && sig_native->params[i]->type == MONO_TYPE_SZARRAY &&
+			   sig_native->params[i]->data.klass == mono_defaults.string_class &&
+			   (mspecs[mspec_index]->data.array_data.elem_type == 0 || mspecs[mspec_index]->data.array_data.elem_type == MONO_NATIVE_MAX)) {
+			// strings are BSTR by default in COM
+			mspecs[mspec_index]->data.array_data.elem_type = MONO_NATIVE_BSTR;
 		if (!MONO_TYPE_IS_VOID (sig->ret) && mspecs[0] == NULL) {			
 			mspecs[0] = cominterop_get_ccw_default_mspec (sig->ret);
 		}
