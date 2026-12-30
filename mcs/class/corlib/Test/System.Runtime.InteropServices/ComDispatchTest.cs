@@ -186,6 +186,21 @@ namespace MonoTests.System.Runtime.InteropServices
 			}
 		}
 
+		[ComImport, Guid ("5E2C1A3B-0D7B-4B0B-9C0C-6C1C5D0E7F21")]
+		class ImportedClass
+		{
+		}
+
+		[Test]
+		public void CastToImportedClass ()
+		{
+			object o = com.Object;
+			Assert.IsFalse (o is ImportedClass, "#1");
+			Assert.IsNull (o as ImportedClass, "#2");
+			Assert.IsFalse (typeof (ImportedClass).IsInstanceOfType (o), "#3");
+			Assert.Throws<InvalidCastException> (() => GC.KeepAlive ((ImportedClass) o), "#4");
+		}
+
 		[ComImport, Guid ("00020400-0000-0000-C000-000000000046"), InterfaceType (ComInterfaceType.InterfaceIsIUnknown)]
 		interface IDispatchTypeInfo
 		{

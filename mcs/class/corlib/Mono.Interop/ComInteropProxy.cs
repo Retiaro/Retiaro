@@ -153,7 +153,8 @@ namespace Mono.Interop
             if (co == null)
                 throw new NotSupportedException ("Only RCWs are currently supported");
 
-            if ((fromType.Attributes & (TypeAttributes.Import|TypeAttributes.Interface)) == 0)
+            // Not a class, even one with ComImport
+            if (!fromType.IsInterface)
                 return false;
 
             if (co.GetInterface (fromType, false) == IntPtr.Zero) {
