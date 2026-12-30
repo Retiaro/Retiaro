@@ -224,6 +224,16 @@ mono_btls_ssl_get_server_name (MonoBtlsSsl *ptr)
 	return SSL_get_servername (ptr->ssl, TLSEXT_NAMETYPE_host_name);
 }
 
+int
+mono_btls_ssl_get_tls_unique (MonoBtlsSsl *ptr, uint8_t *data, int size)
+{
+	size_t length;
+
+	if (size < 0 || !SSL_get_tls_unique (ptr->ssl, data, &length, size))
+		return 0;
+	return (int)length;
+}
+
 void
 mono_btls_ssl_set_renegotiate_mode (MonoBtlsSsl *ptr, MonoBtlsSslRenegotiateMode mode)
 {

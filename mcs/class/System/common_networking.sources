@@ -18,6 +18,7 @@ Mono.Net.Security/SystemCertificateValidator.cs
 System.Net/MacProxy.cs
 System.Net.Mail/SmtpClient.cs
 System.Net.Security/SslStream.cs
+Mono.Net.Security/TlsChannelBinding.cs
 System.Net/AuthenticationManager.cs
 System.Net/ChunkedInputStream.cs
 System.Net/EndPointListener.cs

@@ -161,6 +161,11 @@ namespace Mono.Net.Security
 			get;
 		}
 
+		public virtual byte[] GetTlsUnique ()
+		{
+			return null;
+		}
+
 		public abstract TlsProtocols NegotiatedProtocol {
 			get;
 		}

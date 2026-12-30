@@ -37,7 +37,7 @@ namespace System.Net
     }
 #endif
 
-#if MONO_FEATURE_NEW_TLS
+#if MONO_FEATURE_NEW_TLS || (MONO && SECURITY_DEP)
     internal class SslStreamContext : TransportContext
     {
         internal SslStreamContext(SslStream sslStream)

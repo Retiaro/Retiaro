@@ -86,6 +86,9 @@ mono_btls_ssl_set_server_name (MonoBtlsSsl *ptr, const char *name);
 MONO_API const char *
 mono_btls_ssl_get_server_name (MonoBtlsSsl *ptr);
 
+MONO_API int
+mono_btls_ssl_get_tls_unique (MonoBtlsSsl *ptr, uint8_t *data, int size);
+
 typedef enum {
     MONO_BTLS_SSL_RENEGOTIATE_NEVER = 0,
     MONO_BTLS_SSL_RENEGOTIATE_ONCE,

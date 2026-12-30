@@ -311,6 +311,11 @@ namespace Mono.Btls
 			}
 		}
 
+		public override byte[] GetTlsUnique ()
+		{
+			return ssl.GetTlsUnique ();
+		}
+
 		void InitializeSession ()
 		{
 			GetPeerCertificate ();

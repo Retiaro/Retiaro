@@ -135,6 +135,9 @@ namespace Mono.Btls
 		extern static IntPtr mono_btls_ssl_get_server_name (IntPtr handle);
 
 		[DllImport (BTLS_DYLIB, CallingConvention = CallingConvention.Cdecl)]
+		extern static int mono_btls_ssl_get_tls_unique (IntPtr handle, byte[] data, int size);
+
+		[DllImport (BTLS_DYLIB, CallingConvention = CallingConvention.Cdecl)]
 		extern static void mono_btls_ssl_set_renegotiate_mode (IntPtr handle, int mode);
 
 		[DllImport (BTLS_DYLIB, CallingConvention = CallingConvention.Cdecl)]
@@ -438,6 +441,17 @@ namespace Mono.Btls
 			if (namePtr == IntPtr.Zero)
 				return null;
 			return Marshal.PtrToStringAnsi (namePtr);
+		}
+
+		public byte[] GetTlsUnique ()
+		{
+			CheckThrow ();
+			var data = new byte [64];
+			int length = mono_btls_ssl_get_tls_unique (Handle.DangerousGetHandle (), data, data.Length);
+			if (length <= 0)
+				return null;
+			Array.Resize (ref data, length);
+			return data;
 		}
 
 		public void Shutdown ()

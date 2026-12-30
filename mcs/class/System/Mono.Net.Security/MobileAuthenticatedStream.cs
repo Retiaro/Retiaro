@@ -19,6 +19,7 @@ using MSI = Mono.Security.Interface;
 #endif
 
 using System;
+using System.Security.Authentication.ExtendedProtection;
 using System.IO;
 using System.Net;
 using System.Net.Security;
@@ -880,7 +881,24 @@ namespace Mono.Net.Security
 		}
 
 		public TransportContext TransportContext {
-			get { throw new NotSupportedException (); }
+			get { return SslStream.TransportContext; }
+		}
+
+		internal ChannelBinding GetChannelBinding (ChannelBindingKind kind)
+		{
+			lock (ioLock) {
+				if (!IsAuthenticated)
+					return null;
+
+				switch (kind) {
+				case ChannelBindingKind.Endpoint:
+					return TlsChannelBinding.CreateEndpoint (IsServer ? xobileTlsContext.LocalServerCertificate : xobileTlsContext.RemoteCertificate);
+				case ChannelBindingKind.Unique:
+					return TlsChannelBinding.CreateUnique (xobileTlsContext.GetTlsUnique ());
+				default:
+					return null;
+				}
+			}
 		}
 
 		public override bool CanRead {

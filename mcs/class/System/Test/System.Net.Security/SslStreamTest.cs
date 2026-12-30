@@ -36,8 +36,13 @@ using System.IO;
 using System.Net.Sockets;
 using System.Net;
 using System.Net.Security;
+using System.Runtime.InteropServices;
+using System.Security.Authentication;
+using System.Security.Authentication.ExtendedProtection;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
+using System.Threading.Tasks;
 
 using MonoTests.Helpers;
 
@@ -134,6 +139,92 @@ public class SslStreamTest {
 		}
 	}
 	
+	// CN=localhost, signed with SHA384, to have another hash than the default one.
+	static readonly string Sha384Certificate =
+			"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" +
+			"egICCAA=";
+
+	[Test]
+	public void ChannelBindings ()
+	{
+		using (var certificate = new X509Certificate2 (Convert.FromBase64String (Sha384Certificate), "essai")) {
+			var listener = new TcpListener (IPAddress.Loopback, 0);
+			listener.Start ();
+			using (var client = new TcpClient ()) {
+				client.Connect ((IPEndPoint) listener.LocalEndpoint);
+				using (TcpClient accepted = listener.AcceptTcpClient ())
+				using (var clientStream = new SslStream (client.GetStream (), false, (a1, a2, a3, a4) => true))
+				using (var serverStream = new SslStream (accepted.GetStream ())) {
+					listener.Stop ();
+					Assert.IsNull (clientStream.TransportContext.GetChannelBinding (ChannelBindingKind.Endpoint), "before");
+					Task server = Task.Run (() => serverStream.AuthenticateAsServer (certificate, false, SslProtocols.Tls12, false));
+					clientStream.AuthenticateAsClient ("localhost", null, SslProtocols.Tls12, false);
+					Assert.IsTrue (server.Wait (10000), "server");
+
+					byte [] hash;
+					using (var sha384 = SHA384.Create ())
+						hash = sha384.ComputeHash (certificate.RawData);
+					byte [] expected = Bindings ("tls-server-end-point:", hash);
+					Assert.AreEqual (expected, GetBinding (clientStream, ChannelBindingKind.Endpoint), "client endpoint");
+					Assert.AreEqual (expected, GetBinding (serverStream, ChannelBindingKind.Endpoint), "server endpoint");
+
+					byte [] unique = GetBinding (clientStream, ChannelBindingKind.Unique);
+					Assert.AreEqual (32 + "tls-unique:".Length + 12, unique.Length, "unique length");
+					Assert.AreEqual (unique, GetBinding (serverStream, ChannelBindingKind.Unique), "unique");
+				}
+			}
+		}
+	}
+
+	static byte [] Bindings (string prefix, byte [] data)
+	{
+		var result = new byte [32 + prefix.Length + data.Length];
+		BitConverter.GetBytes (prefix.Length + data.Length).CopyTo (result, 24);
+		BitConverter.GetBytes (32).CopyTo (result, 28);
+		global::System.Text.Encoding.ASCII.GetBytes (prefix).CopyTo (result, 32);
+		data.CopyTo (result, 32 + prefix.Length);
+		return result;
+	}
+
+	static byte [] GetBinding (SslStream stream, ChannelBindingKind kind)
+	{
+		ChannelBinding binding = stream.TransportContext.GetChannelBinding (kind);
+		var result = new byte [binding.Size];
+		Marshal.Copy (binding.DangerousGetHandle (), result, 0, result.Length);
+		return result;
+	}
+
 	private class ClientServerState {
 		public TcpListener Listener { get; set; }
 		public TcpClient Client { get; set; }

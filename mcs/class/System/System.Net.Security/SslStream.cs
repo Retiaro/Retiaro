@@ -45,6 +45,7 @@ using System.IO;
 using System.Net;
 using System.Net.Security;
 using System.Security.Authentication;
+using System.Security.Authentication.ExtendedProtection;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Permissions;
 using System.Security.Principal;
@@ -289,7 +290,12 @@ namespace System.Net.Security
 			TaskToApm.End (asyncResult);
 		}
 
-		public TransportContext TransportContext => null;
+		public TransportContext TransportContext => new SslStreamContext (this);
+
+		internal ChannelBinding GetChannelBinding (ChannelBindingKind kind)
+		{
+			return impl?.GetChannelBinding (kind);
+		}
 
 		public virtual Task AuthenticateAsClientAsync (string targetHost)
 		{
