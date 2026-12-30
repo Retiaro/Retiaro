@@ -481,6 +481,43 @@ mini_set_inline_failure (MonoCompile *cfg, const char *msg)
 		} \
 	} while (0)
 
+/*
+ * emit_float_condition:
+ *
+ *   Return an int32 which is not zero if brtrue (for IS_TRUE) or brfalse branches when INS is on the
+ * stack. Neither of them does for a NaN.
+ */
+static MonoInst*
+emit_float_condition (MonoCompile *cfg, MonoInst *ins, gboolean is_true)
+{
+	static double zero = 0.0;
+	MonoInst *var, *res, *value, *cmp [2];
+	const int opcodes [2] = { is_true ? OP_FCLT : OP_FCEQ, OP_FCGT };
+	const int count = is_true ? 2 : 1;
+
+	if (ins->type == STACK_R4)
+		ins = convert_value (cfg, m_class_get_byval_arg (mono_defaults.double_class), ins);
+
+	/* A floating point register can only be used once on some architectures */
+	var = mono_compile_create_var (cfg, m_class_get_byval_arg (mono_defaults.double_class), OP_LOCAL);
+	EMIT_NEW_TEMPSTORE (cfg, res, var->inst_c0, ins);
+
+	for (int i = 0; i < count; ++i) {
+		EMIT_NEW_TEMPLOAD (cfg, value, var->inst_c0);
+		MONO_INST_NEW (cfg, res, OP_R8CONST);
+		res->inst_p0 = &zero;
+		res->type = STACK_R8;
+		res->dreg = alloc_freg (cfg);
+		MONO_ADD_INS (cfg->cbb, res);
+		EMIT_NEW_BIALU (cfg, cmp [i], opcodes [i], alloc_ireg (cfg), value->dreg, res->dreg);
+	}
+	res = cmp [0];
+	if (is_true)
+		EMIT_NEW_BIALU (cfg, res, OP_IOR, alloc_ireg (cfg), cmp [0]->dreg, cmp [1]->dreg);
+	res->type = STACK_I4;
+	return res;
+}
+
 /* Emit conversions so both operands of a binary opcode are of the same type */
 static void
 add_widen_op (MonoCompile *cfg, MonoInst *ins, MonoInst **arg1_ref, MonoInst **arg2_ref)
@@ -8318,7 +8355,7 @@ calli_end:
 			MonoInst *cmp;
 			gboolean is_true = il_op == MONO_CEE_BRTRUE_S || il_op == MONO_CEE_BRTRUE;
 
-			if (sp [-1]->type == STACK_VTYPE || sp [-1]->type == STACK_R8)
+			if (sp [-1]->type == STACK_VTYPE)
 				UNVERIFIED;
 
 			sp--;
@@ -8331,6 +8368,11 @@ calli_end:
 			if (sp != stack_start) {
 				handle_stack_args (cfg, stack_start, sp - stack_start);
 				CHECK_UNVERIFIABLE (cfg);
+			}
+
+			if (sp [0]->type == STACK_R4 || sp [0]->type == STACK_R8) {
+				sp [0] = emit_float_condition (cfg, sp [0], is_true);
+				is_true = TRUE;
 			}
 
 			MONO_INST_NEW(cfg, cmp, OP_ICOMPARE_IMM);
