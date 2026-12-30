@@ -480,7 +480,7 @@ partial class SR
 	public const string Arg_RankMultiDimNotSupported = "Only single dimensional arrays are supported for the requested action.";
 	public const string Arg_RemoveArgNotFound = "Cannot remove the specified item because it was not found in the specified Collection.";
 	public const string ArgumentOutOfRange_NeedNonNegNum = "Non-negative number required.";
-	public const string ADP_DeriveParametersNotSupported = "{0} DeriveParameters only supports CommandType.StoredProcedure, not CommandType. {1}.";
+	public const string ADP_DeriveParametersNotSupported = "{0} DeriveParameters only supports CommandType.StoredProcedure, not CommandType.{1}.";
 	public const string ADP_NoStoredProcedureExists = "The stored procedure '{0}' doesn't exist.";
 	public const string ADP_MissingConnectionOptionValue = "Use of key '{0}' requires the key '{1}' to be present.";
 	public const string ADP_InvalidConnectionOptionValueLength = "The value's length for key '{0}' exceeds it's limit of '{1}'.";

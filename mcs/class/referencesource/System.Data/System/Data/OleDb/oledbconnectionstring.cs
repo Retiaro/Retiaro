@@ -96,7 +96,7 @@ namespace System.Data.OleDb {
         // from the UDL file. The UDL file is opened as FileMode.Open, FileAccess.Read, FileShare.Read, allowing concurrent access to it.
         [ResourceExposure(ResourceScope.None)]
         [ResourceConsumption(ResourceScope.Machine, ResourceScope.Machine)]
-        internal OleDbConnectionString(string connectionString, bool validate) : base(connectionString) {
+        internal OleDbConnectionString(string connectionString, bool validate) : base(connectionString, null, false) {
             string prompt = this[KEY.Prompt];
             PossiblePrompt = ((!ADP.IsEmpty(prompt) && (0 != String.Compare(prompt, VALUES.NoPrompt, StringComparison.OrdinalIgnoreCase)))
                               || !ADP.IsEmpty(this[KEY.WindowHandle]));
@@ -124,6 +124,17 @@ namespace System.Data.OleDb {
                 }
             }
         }
+
+#if COREFX
+        // The indexer of the base class fails when the keyword is missing
+        internal new string this[string keyword] {
+            get {
+                string value;
+                Parsetable.TryGetValue(keyword, out value);
+                return value;
+            }
+        }
+#endif
 
         internal int ConnectTimeout {
             get { return base.ConvertValueToInt32(KEY.Connect_Timeout, ADP.DefaultConnectionTimeout); }
@@ -155,6 +166,7 @@ namespace System.Data.OleDb {
             set { _schemaSupport = value; }
         }
 
+#if !COREFX
         protected internal override System.Security.PermissionSet CreatePermissionSet() {
             System.Security.PermissionSet permissionSet;
             if (PossiblePrompt) {
@@ -166,6 +178,7 @@ namespace System.Data.OleDb {
             }
             return permissionSet;
         }
+#endif
 
         protected internal override string Expand() {
             if (null != _expandedConnectionString) {

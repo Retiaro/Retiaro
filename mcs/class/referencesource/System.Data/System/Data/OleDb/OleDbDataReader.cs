@@ -1650,7 +1650,11 @@ namespace System.Data.OleDb {
 
         private object GetPropertyOnRowset(Guid propertySet, int propertyID) {
             OleDbHResult hr;
+#if COREFX
+            ItagDBPROP[] dbprops;
+#else
             tagDBPROP[] dbprops;
+#endif
             UnsafeNativeMethods.IRowsetInfo irowsetinfo = IRowsetInfo();
 
             using(PropertyIDSet propidset = new PropertyIDSet(propertySet, propertyID)) {

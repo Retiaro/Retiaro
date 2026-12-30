@@ -130,6 +130,7 @@ namespace System.Data.OleDb
             return null;
         }
 
+#if !COREFX
         override protected int GetObjectId(DbConnection connection) {
             OleDbConnection c = (connection as OleDbConnection);
             if (null != c) {
@@ -137,6 +138,7 @@ namespace System.Data.OleDb
             }
             return 0;
         }
+#endif
 
         override internal void PermissionDemand(DbConnection outerConnection) {
             OleDbConnection c = (outerConnection as OleDbConnection);

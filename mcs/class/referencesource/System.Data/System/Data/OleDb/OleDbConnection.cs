@@ -527,7 +527,11 @@ namespace System.Data.OleDb {
             // SQLBUDT #276132 - need to manually enlist in some cases, because
             // native OLE DB doesn't know about SysTx transactions.
             if ((0!=(ODB.DBPROPVAL_OS_TXNENLISTMENT & ((OleDbConnectionString)(this.ConnectionOptions)).OleDbServices)) 
+#if COREFX
+                        && (null != SysTx.Transaction.Current)) {
+#else
                         && ADP.NeedManualEnlistment()) {
+#endif
                 GetOpenConnection().EnlistTransactionInternal(SysTx.Transaction.Current);
             }
         }
@@ -549,7 +553,11 @@ namespace System.Data.OleDb {
                             StringBuilder builder = new StringBuilder();
                             Debug.Assert(1 == propSet.PropertySetCount, "too many PropertySets");
 
+#if COREFX
+                            ItagDBPROP[] dbprops = propSet.GetPropertySet(0, out propertySet);
+#else
                             tagDBPROP[] dbprops = propSet.GetPropertySet(0, out propertySet);
+#endif
                             Debug.Assert(1 == dbprops.Length, "too many Properties");
 
                             ODB.PropsetSetFailure(builder, description, dbprops[0].dwStatus);

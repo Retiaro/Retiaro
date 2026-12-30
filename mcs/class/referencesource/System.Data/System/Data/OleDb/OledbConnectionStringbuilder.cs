@@ -257,7 +257,7 @@ namespace System.Data.OleDb {
                     }
                     _knownKeywords = knownKeywords;
                 }
-                return new System.Data.Common.ReadOnlyCollection<string>(knownKeywords);
+                return new System.Collections.ObjectModel.ReadOnlyCollection<string>(knownKeywords);
             }
         }
 
@@ -391,7 +391,9 @@ namespace System.Data.OleDb {
                         StringBuilder builder = new StringBuilder();
                         AppendKeyValuePair(builder, DbConnectionStringKeywords.Provider, provider);
                         OleDbConnectionString constr = new OleDbConnectionString(builder.ToString(), true);
+#if !COREFX
                         constr.CreatePermissionSet().Demand();
+#endif
 
                         // load provider without calling Initialize or CreateDataSource
                         using(OleDbConnectionInternal connection = new OleDbConnectionInternal(constr, (OleDbConnection)null)) {
@@ -434,10 +436,18 @@ namespace System.Data.OleDb {
                                             int count = propset.PropertySetCount;
                                             for(int i = 0; i < count; ++i) {
                                                 Guid propertyset;
+#if COREFX
+                                                ItagDBPROP[] props = propset.GetPropertySet(i, out propertyset);
+#else
                                                 tagDBPROP[] props = propset.GetPropertySet(i, out propertyset);
+#endif
 
                                                 // attach the default property value to the property info
+#if COREFX
+                                                foreach(ItagDBPROP prop in props) {
+#else
                                                 foreach(tagDBPROP prop in props) {
+#endif
 
                                                     foreach(KeyValuePair<string,OleDbPropertyInfo> entry in hash) {
                                                         OleDbPropertyInfo info = entry.Value;

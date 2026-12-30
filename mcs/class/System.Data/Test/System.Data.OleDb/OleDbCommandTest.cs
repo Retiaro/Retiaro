@@ -193,6 +193,14 @@ namespace MonoTests.System.Data.OleDb
 			cmd.CommandText = string.Empty;
 			Assert.AreEqual (string.Empty, cmd.CommandText, "#4");
 		}
+
+		[Test]
+		public void Dispose ()
+		{
+			new OleDbCommand ().Dispose ();
+			new OleDbDataAdapter ().Dispose ();
+			new OleDbConnection ().Dispose ();
+		}
 	}
 }
 

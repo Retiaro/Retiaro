@@ -335,7 +335,11 @@ namespace System.Data.OleDb {
                 if (connection == null) {
                     // VSTFDEVDIV 479567: use the adapter's connection if QuoteIdentifier was called from 
                     // DbCommandBuilder instance (which does not have an overload that gets connection object)
+#if COREFX
+                    connection = DataAdapter?.SelectCommand?.Connection;
+#else
                     connection = base.GetConnection() as OleDbConnection;
+#endif
                     if (connection == null) {
                         throw ADP.QuotePrefixNotSet(ADP.QuoteIdentifier);
                     }
@@ -378,7 +382,11 @@ namespace System.Data.OleDb {
                 if (connection == null) {
                     // VSTFDEVDIV 479567: use the adapter's connection if UnquoteIdentifier was called from 
                     // DbCommandBuilder instance (which does not have an overload that gets connection object)
+#if COREFX
+                    connection = DataAdapter?.SelectCommand?.Connection;
+#else
                     connection = base.GetConnection() as OleDbConnection;
+#endif
                     if (connection == null) {
                         throw ADP.QuotePrefixNotSet(ADP.UnquoteIdentifier);
                     }

@@ -317,7 +317,9 @@ namespace System.Data.OleDb {
         internal void EnlistTransactionInternal(SysTx.Transaction transaction) {
             OleDbConnection.VerifyExecutePermission();
 
+#if !COREFX
             SysTx.IDtcTransaction oleTxTransaction = ADP.GetOletxTransaction(transaction);
+#endif
 
             IntPtr hscp;
             Bid.ScopeEnter(out hscp, "<oledb.ITransactionJoin.JoinTransaction|API|OLEDB> %d#\n", ObjectID);
@@ -326,6 +328,10 @@ namespace System.Data.OleDb {
                     if (null == transactionJoin.Value) {
                         throw ODB.TransactionsNotSupported(Provider, (Exception)null);
                     }
+#if COREFX
+                    // after the check: TransactionInterop.GetDtcTransaction is not implemented
+                    SysTx.IDtcTransaction oleTxTransaction = ADP.GetOletxTransaction(transaction);
+#endif
                     transactionJoin.Value.JoinTransaction(oleTxTransaction, (int) IsolationLevel.Unspecified, 0, IntPtr.Zero);
                     _unEnlistDuringDeactivate = (null != transaction);
                 }
@@ -346,7 +352,11 @@ namespace System.Data.OleDb {
 
         internal object GetDataSourcePropertyValue(Guid propertySet, int propertyID) {
             OleDbHResult hr;
+#if COREFX
+            ItagDBPROP[] dbprops;
+#else
             tagDBPROP[] dbprops;
+#endif
             using(IDBPropertiesWrapper idbProperties = IDBProperties()) {
                 using(PropertyIDSet propidset = new PropertyIDSet(propertySet, propertyID)) {
 

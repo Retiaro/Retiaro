@@ -71,7 +71,11 @@ namespace System.Data.OleDb {
                     propertyLookup = new Dictionary<string,OleDbPropertyInfo>(StringComparer.OrdinalIgnoreCase);
 
                     IntPtr setPtr = this.handle;
+#if COREFX
+                    ItagDBPROPINFO propinfo = OleDbStructHelpers.CreateTagDbPropInfo();
+#else
                     tagDBPROPINFO propinfo = new tagDBPROPINFO();
+#endif
                     tagDBPROPINFOSET propinfoset = new tagDBPROPINFOSET();
 
                     for (int i = 0; i < setCount; ++i, setPtr = ADP.IntPtrOffset(setPtr, ODB.SizeOf_tagDBPROPINFOSET)) {

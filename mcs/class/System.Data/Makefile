@@ -14,6 +14,7 @@ LIB_MCS_FLAGS = \
 	-d:MONO_PARTIAL_DATA_IMPORT \
 	-resource:../../../external/corefx/src/System.Data.SqlClient/src/Resources/System.Data.SqlClient.SqlMetaData.xml	\
 	-resource:../../../external/corefx/src/System.Data.Odbc/src/Resources/System.Data.Odbc.OdbcMetaData.xml \
+	-resource:corefx/OleDb/System.Data.OleDb.OleDbMetaData.xml \
 	-unsafe
 
 ifdef MOBILE_PROFILE

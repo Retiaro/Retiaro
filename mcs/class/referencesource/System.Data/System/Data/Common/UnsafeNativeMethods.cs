@@ -8,7 +8,7 @@
 //------------------------------------------------------------------------------
 
 using System;
-#if !NO_ODBC
+#if !NO_ODBC && !COREFX
 using System.Data.Odbc;
 #endif
 using System.Runtime.CompilerServices;
@@ -24,7 +24,7 @@ namespace System.Data.Common {
     [SuppressUnmanagedCodeSecurityAttribute()]
     internal static class UnsafeNativeMethods {
 
-#if !NO_ODBC
+#if !NO_ODBC && !COREFX
         //
         // ODBC32
         //
@@ -852,7 +852,11 @@ namespace System.Data.Common {
             [PreserveSig] System.Data.OleDb.OleDbHResult SetParameterInfo(
                 [In] IntPtr cParams,
                 [In, MarshalAs(UnmanagedType.LPArray)] IntPtr[] rgParamOrdinals,
+#if COREFX
+                [In] IntPtr rgParamBindInfo);
+#else
                 [In, MarshalAs(UnmanagedType.LPArray, ArraySubType=UnmanagedType.Struct)] System.Data.OleDb.tagDBPARAMBINDINFO[] rgParamBindInfo);
+#endif
         }
 
         [Guid("2206CCB1-19C1-11D1-89E0-00C04FD7A829"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown), ComImport, SuppressUnmanagedCodeSecurity]

@@ -147,7 +147,11 @@ namespace System.Data.OleDb {
             }
         }
 
+#if COREFX
+        internal ItagDBPROP[] GetPropertySet(int index, out Guid propertyset) {
+#else
         internal tagDBPROP[] GetPropertySet(int index, out Guid propertyset) {
+#endif
             if ((index < 0) || (PropertySetCount <= index)) {
                 if (lastErrorFromProvider != null)
                 {
@@ -161,7 +165,11 @@ namespace System.Data.OleDb {
             }
 
             tagDBPROPSET propset = new tagDBPROPSET();
+#if COREFX
+            ItagDBPROP[] properties = null;
+#else
             tagDBPROP[] properties = null;
+#endif
 
             bool mustRelease = false;
             RuntimeHelpers.PrepareConstrainedRegions();
@@ -171,9 +179,17 @@ namespace System.Data.OleDb {
                 Marshal.PtrToStructure(propertySetPtr, propset);
                 propertyset = propset.guidPropertySet;
 
+#if COREFX
+                properties = new ItagDBPROP[propset.cProperties];
+#else
                 properties = new tagDBPROP[propset.cProperties];
+#endif
                 for(int i = 0; i < properties.Length; ++i) {
+#if COREFX
+                    properties[i] = OleDbStructHelpers.CreateTagDbProp();
+#else
                     properties[i] = new tagDBPROP();
+#endif
                     IntPtr ptr = ADP.IntPtrOffset(propset.rgProperties, i * ODB.SizeOf_tagDBPROP);
                     Marshal.PtrToStructure(ptr, properties[i]);
                 }
@@ -186,7 +202,11 @@ namespace System.Data.OleDb {
             return properties;
         }
 
+#if COREFX
+        internal void SetPropertySet(int index, Guid propertySet, ItagDBPROP[] properties) {
+#else
         internal void SetPropertySet(int index, Guid propertySet, tagDBPROP[] properties) {
+#endif
             if ((index < 0) || (PropertySetCount <= index)) {
                 if (lastErrorFromProvider != null) {
                     // VSDD 621427: add extra error information for CSS/stress troubleshooting.
@@ -241,9 +261,17 @@ namespace System.Data.OleDb {
         }
 
         static internal DBPropSet CreateProperty(Guid propertySet, int propertyId, bool required, object value) {
+#if COREFX
+            ItagDBPROP dbprop = OleDbStructHelpers.CreateTagDbProp(propertyId, required, value);
+#else
             tagDBPROP dbprop = new tagDBPROP(propertyId, required, value);
+#endif
             DBPropSet propertyset = new DBPropSet(1);
+#if COREFX
+            propertyset.SetPropertySet(0, propertySet, new ItagDBPROP[1] { dbprop });
+#else
             propertyset.SetPropertySet(0, propertySet, new tagDBPROP[1] { dbprop });
+#endif
             return propertyset;
         }
     }

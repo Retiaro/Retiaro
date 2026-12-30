@@ -280,7 +280,14 @@ namespace System.Data.OleDb {
 #else
     [StructLayoutAttribute(LayoutKind.Sequential, Pack = 8)]
 #endif
+#if COREFX
+    sealed internal class tagDBPROP : ItagDBPROP {
+        OleDbPropertyStatus ItagDBPROP.dwStatus { get { return dwStatus; } }
+        object ItagDBPROP.vValue { get { return vValue; } }
+        int ItagDBPROP.dwPropertyID { get { return dwPropertyID; } }
+#else
     sealed internal class tagDBPROP {
+#endif
         internal Int32 dwPropertyID;
         internal Int32 dwOptions;
         internal OleDbPropertyStatus dwStatus;
@@ -415,7 +422,16 @@ namespace System.Data.OleDb {
 #else
     [StructLayoutAttribute(LayoutKind.Sequential, Pack = 8)]
 #endif
+#if COREFX
+    sealed internal class tagDBPROPINFO : ItagDBPROPINFO {
+        int ItagDBPROPINFO.dwPropertyID { get { return dwPropertyID; } }
+        int ItagDBPROPINFO.dwFlags { get { return dwFlags; } }
+        short ItagDBPROPINFO.vtType { get { return vtType; } }
+        object ItagDBPROPINFO.vValue { get { return vValue; } }
+        string ItagDBPROPINFO.pwszDescription { get { return pwszDescription; } }
+#else
     sealed internal class tagDBPROPINFO {
+#endif
 
         [MarshalAs(UnmanagedType.LPWStr)] internal string pwszDescription;
 
@@ -447,5 +463,94 @@ namespace System.Data.OleDb {
         internal Int32 cPropertyIDs;
         internal Guid guidPropertySet;
     }
-}
 
+#if COREFX
+    // On 32-bit Windows, oledb.h packs its structures to 2 bytes. This assembly serves both architectures,
+    // so the structures whose layout really changes come in two versions, and ODB.IsRunningOnX86 selects one.
+    [StructLayoutAttribute(LayoutKind.Sequential, Pack = 2)]
+    internal struct tagDBPARAMBINDINFO_x86 {
+        internal IntPtr pwszDataSourceType;
+        internal IntPtr pwszName;
+        internal IntPtr ulParamSize;
+        internal Int32 dwFlags;
+        internal Byte bPrecision;
+        internal Byte bScale;
+        
+    }
+
+    internal interface ItagDBPROP {
+        OleDbPropertyStatus dwStatus { get; }
+        object vValue { get; }
+        int dwPropertyID { get; }
+    }
+
+    [StructLayoutAttribute(LayoutKind.Sequential, Pack = 2)]
+    sealed internal class tagDBPROP_x86 : ItagDBPROP {
+        OleDbPropertyStatus ItagDBPROP.dwStatus { get { return dwStatus; } }
+        object ItagDBPROP.vValue { get { return vValue; } }
+        int ItagDBPROP.dwPropertyID { get { return dwPropertyID; } }
+
+        internal Int32 dwPropertyID;
+        internal Int32 dwOptions;
+        internal OleDbPropertyStatus dwStatus;
+
+        internal tagDBIDX columnid;
+
+        // Variant
+        [MarshalAs(UnmanagedType.Struct)] internal object vValue;
+
+        internal tagDBPROP_x86() {
+        }
+
+        internal tagDBPROP_x86(int propertyID, bool required, object value) {
+            dwPropertyID = propertyID;
+            dwOptions = ((required) ? ODB.DBPROPOPTIONS_REQUIRED : ODB.DBPROPOPTIONS_OPTIONAL);
+            vValue = value;
+        }
+    }
+
+    internal interface ItagDBPROPINFO {
+        int dwPropertyID { get; }
+        int dwFlags { get; }
+        short vtType { get; }
+        object vValue { get; }
+        string pwszDescription { get; }
+    }
+
+    [StructLayoutAttribute(LayoutKind.Sequential, Pack = 2)]
+    sealed internal class tagDBPROPINFO_x86 : ItagDBPROPINFO {
+        int ItagDBPROPINFO.dwPropertyID { get { return dwPropertyID; } }
+        int ItagDBPROPINFO.dwFlags { get { return dwFlags; } }
+        short ItagDBPROPINFO.vtType { get { return vtType; } }
+        object ItagDBPROPINFO.vValue { get { return vValue; } }
+        string ItagDBPROPINFO.pwszDescription { get { return pwszDescription; } }
+
+
+        [MarshalAs(UnmanagedType.LPWStr)] internal string pwszDescription;
+
+        internal Int32 dwPropertyID;
+        internal Int32 dwFlags;
+
+        internal Int16 vtType;
+
+        [MarshalAs(UnmanagedType.Struct)] internal object vValue;
+
+        internal tagDBPROPINFO_x86() {
+        }
+    }
+
+    internal static class OleDbStructHelpers {
+        internal static ItagDBPROPINFO CreateTagDbPropInfo() {
+            return ODB.IsRunningOnX86 ? (ItagDBPROPINFO)new tagDBPROPINFO_x86() : new tagDBPROPINFO();
+        }
+
+        internal static ItagDBPROP CreateTagDbProp() {
+            return ODB.IsRunningOnX86 ? (ItagDBPROP)new tagDBPROP_x86() : new tagDBPROP();
+        }
+
+        internal static ItagDBPROP CreateTagDbProp(int propertyID, bool required, object value) {
+            return ODB.IsRunningOnX86 ? (ItagDBPROP)new tagDBPROP_x86(propertyID, required, value) : new tagDBPROP(propertyID, required, value);
+        }
+    }
+#endif
+}

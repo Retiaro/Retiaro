@@ -108,14 +108,15 @@ System.Data.Odbc/OdbcPermissionAttributeTest.cs
 System.Data.Odbc/OdbcPermissionTest.cs
 
 #OLEDB
-#System.Data.OleDb/OleDbCommandTest.cs
-#System.Data.OleDb/OleDbConnectionTest.cs
-#System.Data.OleDb/OleDbDataAdapterTest.cs
-#System.Data.OleDb/OleDbMetaDataCollectionNamesTest.cs
-#System.Data.OleDb/OleDbParameterCollectionTest.cs
-#System.Data.OleDb/OleDbPermissionAttributeTest.cs
-#System.Data.OleDb/OleDbPermissionTest.cs
-System.Data.OleDb/OleDbStubsTest.cs
+System.Data.OleDb/OleDbCommandTest.cs
+System.Data.OleDb/OleDbConnectionStringBuilderTest.cs
+System.Data.OleDb/OleDbConnectionTest.cs
+System.Data.OleDb/OleDbDataAdapterTest.cs
+System.Data.OleDb/OleDbMetaDataCollectionNamesTest.cs
+System.Data.OleDb/OleDbParameterCollectionTest.cs
+System.Data.OleDb/OleDbParameterTest.cs
+System.Data.OleDb/OleDbPermissionAttributeTest.cs
+System.Data.OleDb/OleDbPermissionTest.cs
 
 System.Data.Sql/SqlNotificationRequestTest.cs
 System.Data.SqlClient/SqlCommandBuilderTest.cs

@@ -411,7 +411,32 @@ namespace System.Data.OleDb {
             }
 
             Bid.Trace("<oledb.ICommandWithParameters.SetParameterInfo|API|OLEDB> %d#\n", ObjectID);
+#if COREFX
+            OleDbHResult hr;
+            unsafe {
+                if (ODB.IsRunningOnX86) {
+                    tagDBPARAMBINDINFO_x86[] bindInfo_x86 = new tagDBPARAMBINDINFO_x86[bindInfo.Length];
+                    for (int i = 0; i < bindInfo.Length; ++i) {
+                        bindInfo_x86[i].pwszDataSourceType = bindInfo[i].pwszDataSourceType;
+                        bindInfo_x86[i].pwszName = bindInfo[i].pwszName;
+                        bindInfo_x86[i].ulParamSize = bindInfo[i].ulParamSize;
+                        bindInfo_x86[i].dwFlags = bindInfo[i].dwFlags;
+                        bindInfo_x86[i].bPrecision = bindInfo[i].bPrecision;
+                        bindInfo_x86[i].bScale = bindInfo[i].bScale;
+                    }
+                    fixed (tagDBPARAMBINDINFO_x86* ptr = bindInfo_x86) {
+                        hr = commandWithParameters.SetParameterInfo((IntPtr)bindInfo.Length, ordinals, (IntPtr)ptr);
+                    }
+                }
+                else {
+                    fixed (tagDBPARAMBINDINFO* ptr = bindInfo) {
+                        hr = commandWithParameters.SetParameterInfo((IntPtr)bindInfo.Length, ordinals, (IntPtr)ptr);
+                    }
+                }
+            }
+#else
             OleDbHResult hr = commandWithParameters.SetParameterInfo((IntPtr)bindInfo.Length, ordinals, bindInfo);
+#endif
             Bid.Trace("<oledb.ICommandWithParameters.SetParameterInfo|API|OLEDB|RET> %08X{HRESULT}\n", hr);
 
             if (hr < 0) {
@@ -1157,7 +1182,11 @@ namespace System.Data.OleDb {
         internal object GetPropertyValue(Guid propertySet, int propertyID) {
             if (null != _icommandText) {
                 OleDbHResult hr;
+#if COREFX
+                ItagDBPROP[] dbprops;
+#else
                 tagDBPROP[] dbprops;
+#endif
                 UnsafeNativeMethods.ICommandProperties icommandProperties = ICommandProperties();
 
                 using(PropertyIDSet propidset = new PropertyIDSet(propertySet, propertyID)) {
@@ -1229,6 +1258,22 @@ namespace System.Data.OleDb {
             if (0 < count) {
                 propSet = new DBPropSet(1);
 
+#if COREFX
+                ItagDBPROP[] dbprops = new ItagDBPROP[count];
+
+                dbprops[0] = OleDbStructHelpers.CreateTagDbProp(ODB.DBPROP_COMMANDTIMEOUT, false, CommandTimeout);
+
+                if (_executeQuery) {
+                    // 'Microsoft.Jet.OLEDB.4.0' default is DBPROPVAL_AO_SEQUENTIAL
+                    dbprops[1] = OleDbStructHelpers.CreateTagDbProp(ODB.DBPROP_ACCESSORDER, false, ODB.DBPROPVAL_AO_RANDOM); // MDAC 73030
+
+                    if (keyInfo) {
+                        // 'Unique Rows' property required for SQLOLEDB to retrieve things like 'BaseTableName'
+                        dbprops[2] = OleDbStructHelpers.CreateTagDbProp(ODB.DBPROP_UNIQUEROWS, false, keyInfo);
+
+                        // otherwise 'Microsoft.Jet.OLEDB.4.0' doesn't support IColumnsRowset
+                        dbprops[3] = OleDbStructHelpers.CreateTagDbProp(ODB.DBPROP_IColumnsRowset, false, true);
+#else
                 tagDBPROP[] dbprops = new tagDBPROP[count];
 
                 dbprops[0] = new tagDBPROP(ODB.DBPROP_COMMANDTIMEOUT, false, CommandTimeout);
@@ -1243,6 +1288,7 @@ namespace System.Data.OleDb {
 
                         // otherwise 'Microsoft.Jet.OLEDB.4.0' doesn't support IColumnsRowset
                         dbprops[3] = new tagDBPROP(ODB.DBPROP_IColumnsRowset, false, true);
+#endif
                     }
                 }
                 propSet.SetPropertySet(0, OleDbPropertySetGuid.Rowset, dbprops);
