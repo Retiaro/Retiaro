@@ -37,9 +37,10 @@ using Win32 = System.Runtime.Remoting.Channels.Ipc.Win32;
 
 namespace System.Runtime.Remoting.Channels.Ipc
 {
-        public class IpcChannel : IChannelReceiver, IChannelSender, IChannel
+        public class IpcChannel : IChannelReceiver, IChannelSender, IChannel, ISecurableChannel
         {
                 IChannel _innerChannel;
+                bool _secured;
 
                 internal static bool IsUnix
                 {
@@ -69,10 +70,24 @@ namespace System.Runtime.Remoting.Channels.Ipc
                                    IClientChannelSinkProvider clientSinkProvider,
                                    IServerChannelSinkProvider serverSinkProvider)
                 {
+                        _secured = GetSecure (properties);
                         if (IsUnix)
                                 _innerChannel = new Unix.IpcChannel (properties, clientSinkProvider, serverSinkProvider);
                         else
                                 _innerChannel = new Win32.IpcChannel (properties, clientSinkProvider, serverSinkProvider);
+                }
+
+                internal static bool GetSecure (IDictionary properties)
+                {
+                        return properties != null && Convert.ToBoolean (properties ["secure"]);
+                }
+
+                // Only recorded: nothing more is checked or protected.
+                [MonoTODO]
+                public bool IsSecured
+                {
+                        get { return _secured; }
+                        set { _secured = value; }
                 }
 
                 public string ChannelName

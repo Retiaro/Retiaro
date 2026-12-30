@@ -111,6 +111,41 @@ namespace MonoTests.Remoting
 			}
 			Assert.IsTrue (found);
 		}
+
+		static void CheckSecured (IChannel channel, bool expected)
+		{
+			ISecurableChannel securable = channel as ISecurableChannel;
+			Assert.IsNotNull (securable, channel.GetType ().Name);
+			Assert.AreEqual (expected, securable.IsSecured, channel.GetType ().Name);
+		}
+
+		[Test]
+		public void SecureProperty ()
+		{
+			foreach (object secure in new object [] { null, "false", "true", true }) {
+				bool expected = secure != null && Convert.ToBoolean (secure);
+				Hashtable props = new Hashtable ();
+				if (secure != null)
+					props ["secure"] = secure;
+				CheckSecured (new IpcClientChannel (props, null), expected);
+				props ["portName"] = "ipc" + Guid.NewGuid ().ToString ("N");
+				CheckSecured (new IpcServerChannel (props, null), expected);
+				props ["portName"] = "ipc" + Guid.NewGuid ().ToString ("N");
+				CheckSecured (new IpcChannel (props, null, null), expected);
+			}
+		}
+
+		[Test]
+		public void RegisterChannelEnsureSecurity ()
+		{
+			IpcChannel channel = new IpcChannel ("ipc" + Guid.NewGuid ().ToString ("N"));
+			ChannelServices.RegisterChannel (channel, true);
+			try {
+				CheckSecured (channel, true);
+			} finally {
+				ChannelServices.UnregisterChannel (channel);
+			}
+		}
 	}
 }
 

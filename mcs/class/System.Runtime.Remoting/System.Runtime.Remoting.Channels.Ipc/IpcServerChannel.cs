@@ -58,6 +58,7 @@ namespace System.Runtime.Remoting.Channels.Ipc
                         if (properties != null)
                                 _portName = properties ["portName"] as string;
 
+                        _secured = IpcChannel.GetSecure (properties);
                         if (IpcChannel.IsUnix)
                                 _innerChannel = new Unix.IpcServerChannel (properties,  sinkProvider);
                         else
