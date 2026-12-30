@@ -31,6 +31,8 @@ namespace System.Data.SqlClient.SNI
         private SslStream _sslStream;
         private SNIAsyncCallback _receiveCallback;
         private SNIAsyncCallback _sendCallback;
+        private SNIPacket _pendingPacket;
+        private Task<int> _pendingRead;
 
         private bool _validateCert = true;
         private readonly uint _status = TdsEnums.SNI_UNINITIALIZED;
@@ -149,6 +151,10 @@ namespace System.Data.SqlClient.SNI
 
                 //Release any references held by _stream.
                 _stream = null;
+
+                _pendingRead?.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                _pendingRead = null;
+                _pendingPacket = null;
             }
         }
 
@@ -159,8 +165,27 @@ namespace System.Data.SqlClient.SNI
                 packet = null;
                 try
                 {
-                    packet = new SNIPacket(_bufferSize);
-                    packet.ReadFromStream(_stream);
+                    if (timeout <= 0 && timeout != Threading.Timeout.Infinite)
+                    {
+                        return ReportTimeout();
+                    }
+
+                    // A pipe has no read timeout: a read that takes too long stays pending, and the next call gets its data
+                    if (_pendingRead == null)
+                    {
+                        _pendingPacket = new SNIPacket(_bufferSize);
+                        _pendingRead = _pendingPacket.StartReadFromStream(_stream);
+                    }
+                    if (Task.WaitAny(new Task[] { _pendingRead }, timeout) < 0)
+                    {
+                        return ReportTimeout();
+                    }
+
+                    packet = _pendingPacket;
+                    Task<int> read = _pendingRead;
+                    _pendingPacket = null;
+                    _pendingRead = null;
+                    packet.EndReadFromStream(read);
 
                     if (packet.Length == 0)
                     {
@@ -290,6 +315,12 @@ namespace System.Data.SqlClient.SNI
         public override void SetBufferSize(int bufferSize)
         {
             _bufferSize = bufferSize;
+        }
+
+        private uint ReportTimeout()
+        {
+            SNICommon.ReportSNIError(_provider, 0, SNICommon.ConnTimeoutError, string.Empty);
+            return TdsEnums.SNI_WAIT_TIMEOUT;
         }
 
         private uint ReportErrorAndReleasePacket(SNIPacket packet, Exception sniException)

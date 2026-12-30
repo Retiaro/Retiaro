@@ -1234,6 +1234,20 @@ namespace MonoTests.System.Data.SqlClient
 		}
 
 		[Test]
+		public void Open_SharedMemory_ServerDoesNotAnswer ()
+		{
+			WindowsOnly ();
+			string instance = NewInstance ();
+			using (var pipe = new NamedPipeServerStream ("SQLLocal\\" + instance, PipeDirection.InOut, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous, 4096, 4096)) {
+				var listener = Task.Run (() => pipe.WaitForConnection ());
+				var open = Task.Run (() => OpenError (".\\" + instance));
+				Assert.IsTrue (open.Wait (20000), "#1");
+				Assert.IsNotNull (open.Result, "#2");
+				Assert.IsTrue (listener.Wait (5000), "#3");
+			}
+		}
+
+		[Test]
 		public void Open_SharedMemory_MissingInstance ()
 		{
 			WindowsOnly ();

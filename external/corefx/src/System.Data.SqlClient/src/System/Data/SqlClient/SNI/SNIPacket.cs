@@ -290,6 +290,19 @@ namespace System.Data.SqlClient.SNI
         }
 
         /// <summary>
+        /// Start to read data from the stream; EndReadFromStream gets the result
+        /// </summary>
+        public Task<int> StartReadFromStream(Stream stream)
+        {
+            return stream.ReadAsync(_data, 0, _capacity, CancellationToken.None);
+        }
+
+        public void EndReadFromStream(Task<int> read)
+        {
+            _length = read.GetAwaiter().GetResult();
+        }
+
+        /// <summary>
         /// Write data to a stream synchronously
         /// </summary>
         /// <param name="stream">Stream to write to</param>
