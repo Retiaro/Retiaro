@@ -295,7 +295,6 @@ partial class SR
 	public const string net_repcall = "Cannot re-call BeginGetRequestStream/BeginGetResponse while a previous call is still in progress.";
 	public const string net_securityprotocolnotsupported = "The requested security protocol is not supported.";
 	public const string net_requestaborted = "The request was aborted: {0}.";
-	public const string net_webstatus_Timeout = "The operation has timed out.";
 	public const string net_baddate = "The value of the date string in the header is invalid.";
 	public const string net_connarg = "Keep-Alive and Close may not be set using this property.";
 	public const string net_fromto = "The From parameter cannot be less than To.";

@@ -1035,7 +1035,7 @@ namespace System.Net
 				// Fixes https://github.com/mono/mono/issues/10488.
 				workerTask.ContinueWith (t => t.Exception?.GetHashCode (), TaskContinuationOptions.OnlyOnFaulted);
 #pragma warning restore 4014
-				throw new WebException (SR.net_timeout, WebExceptionStatus.Timeout);
+				throw new WebException (SR.net_webstatus_Timeout, WebExceptionStatus.Timeout);
 			} catch (Exception ex) {
 				throw GetWebException (ex, aborted ());
 			} finally {
