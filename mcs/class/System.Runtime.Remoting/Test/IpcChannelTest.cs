@@ -8,9 +8,12 @@
 
 using System;
 using System.Collections;
+using System.Runtime.InteropServices;
 using System.Runtime.Remoting;
 using System.Runtime.Remoting.Channels;
 using System.Runtime.Remoting.Channels.Ipc;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
 using NUnit.Framework;
 
 namespace MonoTests.Remoting
@@ -56,6 +59,73 @@ namespace MonoTests.Remoting
 			recvBuf = null;
 
 			ChannelServices.UnregisterChannel (serverChannel);
+		}
+
+		[Test]
+		public void ManyCalls ()
+		{
+			string portName = "ipc" + Guid.NewGuid ().ToString ("N");
+			IpcChannel channel = new IpcChannel (portName);
+			ChannelServices.RegisterChannel (channel, false);
+			try {
+				RemotingServices.Marshal (new Server (), "manycalls.rem");
+				Server client = (Server) RemotingServices.Connect (typeof (Server), "ipc://" + portName + "/manycalls.rem");
+				Exception error = null;
+				Thread[] threads = new Thread [4];
+				for (int i = 0; i < threads.Length; i++) {
+					threads [i] = new Thread (() => {
+						try {
+							for (int j = 0; j < 500; j++)
+								Assert.AreEqual (j % 100 + 1, client.Send (new byte [] { (byte) (j % 100) }) [0]);
+						} catch (Exception e) {
+							error = e;
+						}
+					});
+					threads [i].Start ();
+				}
+				foreach (Thread thread in threads)
+					thread.Join ();
+				Assert.IsNull (error);
+			} finally {
+				ChannelServices.UnregisterChannel (channel);
+			}
+		}
+
+		[DllImport ("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+		static extern SafeFileHandle CreateFileW (string name, uint access, int share, IntPtr security, int disposition, int flags, IntPtr template);
+
+		[Test]
+		public void PipeExistsAfterCreation ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("Named pipes are only used on Windows.");
+
+			for (int i = 0; i < 100; i++) {
+				string portName = "ipc" + Guid.NewGuid ().ToString ("N");
+				IpcServerChannel channel = new IpcServerChannel (portName);
+				using (SafeFileHandle pipe = CreateFileW (@"\\.\pipe\" + portName, 0xc0000000, 0, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+					int error = Marshal.GetLastWin32Error ();
+					channel.StopListening (null);
+					Assert.IsFalse (pipe.IsInvalid, "#" + i + ": " + error);
+				}
+			}
+		}
+
+		[Test]
+		public void ConnectWithoutServer ()
+		{
+			IpcClientChannel sender = new IpcClientChannel ("sender", null);
+			ChannelServices.RegisterChannel (sender, false);
+			try {
+				Server client = (Server) RemotingServices.Connect (typeof (Server), "ipc://ipc" + Guid.NewGuid ().ToString ("N") + "/missing.rem");
+				try {
+					client.Send (new byte [1]);
+					Assert.Fail ();
+				} catch (RemotingException) {
+				}
+			} finally {
+				ChannelServices.UnregisterChannel (sender);
+			}
 		}
 
 		class Server : MarshalByRefObject

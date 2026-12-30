@@ -197,6 +197,47 @@ namespace System.Runtime.Remoting.Channels.Ipc.Win32
 
         #region IClientChannelSink Members
 
+        static NamedPipeSocket Connect(NamedPipeClient client)
+        {
+            try
+            {
+                return client.Connect();
+            }
+            catch (NamedPipeException ex)
+            {
+                throw new RemotingException("Failed to connect to an IPC port: " + ex.Message);
+            }
+        }
+
+        static void Write(IpcTransport transport, ITransportHeaders headers, Stream stream)
+        {
+            try
+            {
+                transport.Write(headers, stream);
+            }
+            catch (NamedPipeException ex)
+            {
+                transport.Close();
+                throw new RemotingException("Failed to write to an IPC port: " + ex.Message);
+            }
+        }
+
+        static void Read(IpcTransport transport, out ITransportHeaders headers, out Stream stream)
+        {
+            try
+            {
+                transport.Read(out headers, out stream);
+            }
+            catch (NamedPipeException ex)
+            {
+                throw new RemotingException("Failed to read from an IPC port: " + ex.Message);
+            }
+            finally
+            {
+                transport.Close();
+            }
+        }
+
         delegate void AsyncResponse(IClientChannelSinkStack sinkStack, IpcTransport transport);
 
         public void AsyncProcessRequest(IClientChannelSinkStack sinkStack, IMessage msg, ITransportHeaders headers, Stream stream)
@@ -205,9 +246,9 @@ namespace System.Runtime.Remoting.Channels.Ipc.Win32
 
             // connect
             NamedPipeClient client = new NamedPipeClient(pipeName);
-            NamedPipeSocket socket = client.Connect();
+            NamedPipeSocket socket = Connect(client);
             IpcTransport t = new IpcTransport(socket);
-            t.Write(headers, stream);
+            Write(t, headers, stream);
 
             // schedule an async call
             if (!RemotingServices.IsOneWay(((IMethodCallMessage)msg).MethodBase)) 
@@ -223,8 +264,7 @@ namespace System.Runtime.Remoting.Channels.Ipc.Win32
                 // get the response headers and the response stream from the server
                 ITransportHeaders responseHeaders;
                 Stream responseStream;
-                transport.Read(out responseHeaders, out responseStream);
-                transport.Close();
+                Read(transport, out responseHeaders, out responseStream);
                 sinkStack.AsyncProcessResponse(responseHeaders, responseStream);
             }
             catch (Exception ex) 
@@ -242,11 +282,10 @@ namespace System.Runtime.Remoting.Channels.Ipc.Win32
 
             // connect
             NamedPipeClient client = new NamedPipeClient(pipeName);
-            NamedPipeSocket socket = client.Connect();
+            NamedPipeSocket socket = Connect(client);
             IpcTransport t = new IpcTransport(socket);
-            t.Write(requestHeaders, requestStream);
-            t.Read(out responseHeaders, out responseStream);
-            t.Close();
+            Write(t, requestHeaders, requestStream);
+            Read(t, out responseHeaders, out responseStream);
         }
 
         public void AsyncProcessResponse(IClientResponseChannelSinkStack sinkStack, object state, ITransportHeaders headers, Stream stream)

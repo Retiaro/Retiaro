@@ -46,6 +46,7 @@ namespace System.Runtime.Remoting.Channels.Ipc.Win32
         readonly IpcServerChannelSink sink;
         readonly ChannelDataStore dataStore;
         Thread worker;
+        NamedPipeListener listener;
 
         /// <summary>
         /// Builds the default channel properties
@@ -182,7 +183,16 @@ namespace System.Runtime.Remoting.Channels.Ipc.Win32
         {
             if (worker == null) 
             {
-                worker = new Thread(new ThreadStart(sink.Listen));
+                try
+                {
+                    listener = new NamedPipeListener(portName);
+                }
+                catch (NamedPipeException ex)
+                {
+                    throw new RemotingException("Failed to create an IPC port: " + ex.Message);
+                }
+                NamedPipeListener current = listener;
+                worker = new Thread(() => sink.Listen(current));
                 worker.IsBackground = true;
                 worker.Start();
             }
@@ -202,6 +212,7 @@ namespace System.Runtime.Remoting.Channels.Ipc.Win32
             {
                 worker.Abort();
                 worker = null;
+                listener.Dispose();
             }
         }
 
@@ -293,18 +304,20 @@ namespace System.Runtime.Remoting.Channels.Ipc.Win32
         /// <summary>
         /// Listens for incoming requests.
         /// </summary>
-        internal void Listen() 
+        internal void Listen(NamedPipeListener listener) 
         {
-            while (true) 
+            using (listener)
             {
-                try 
+                while (true) 
                 {
-                    NamedPipeListener listener = new NamedPipeListener(portName);
-                    NamedPipeSocket socket = listener.Accept();
-                    ThreadPool.QueueUserWorkItem(new WaitCallback(ProcessClient), socket);
-                }
-                catch (NamedPipeException) 
-                {
+                    try 
+                    {
+                        NamedPipeSocket socket = listener.Accept();
+                        ThreadPool.QueueUserWorkItem(new WaitCallback(ProcessClient), socket);
+                    }
+                    catch (NamedPipeException) 
+                    {
+                    }
                 }
             }
         }

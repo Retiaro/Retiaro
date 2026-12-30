@@ -35,10 +35,11 @@ namespace System.Runtime.Remoting.Channels.Ipc.Win32
     /// <summary>
     /// Listens for connections from local local Named Pipe clients.
     /// </summary>
-    internal class NamedPipeListener
+    internal class NamedPipeListener : IDisposable
     {
         const uint DefaultBufferSize = 4096;
         readonly string pipeName;
+        IntPtr nextPipe;
 
         public string Name 
         {
@@ -61,16 +62,17 @@ namespace System.Runtime.Remoting.Channels.Ipc.Win32
         public NamedPipeListener(string pipeName)
         {
             this.pipeName = NamedPipeHelper.FormatPipeName(pipeName);
+            nextPipe = CreatePipe ();
         }
 
-        /// <summary>
-        /// Accepts a pending connection request
-        /// </summary>
-        /// <remarks>
-        /// Accept is a blocking method that returns a NamedPipeSocket you can use to send and receive data. 
-        /// </remarks>
-        /// <returns>The NamedPipeSocket.</returns>
-        public NamedPipeSocket Accept() 
+        public void Dispose()
+        {
+            IntPtr hPipe = Interlocked.Exchange (ref nextPipe, IntPtr.Zero);
+            if (hPipe != IntPtr.Zero)
+                NamedPipeHelper.CloseHandle (hPipe);
+        }
+
+        IntPtr CreatePipe()
         {
             IntPtr hPipe = NamedPipeHelper.CreateNamedPipe(
                 pipeName,
@@ -88,31 +90,51 @@ namespace System.Runtime.Remoting.Channels.Ipc.Win32
             if (hPipe.ToInt32 () == NamedPipeHelper.INVALID_HANDLE_VALUE) {
                 throw new NamedPipeException (Marshal.GetLastWin32Error ());
             }
+            return hPipe;
+        }
 
-			// Connect the named pipe with overlapped structure
-			// in order to make it altertable. This way we will
-			// wake up when someone aborts a thread waiting 
-			// for this pipe.
-			NativeOverlapped overlapped = new NativeOverlapped ();
-            bool canConnect = NamedPipeHelper.ConnectNamedPipe (hPipe, ref overlapped);
+        /// <summary>
+        /// Accepts a pending connection request
+        /// </summary>
+        /// <remarks>
+        /// Accept is a blocking method that returns a NamedPipeSocket you can use to send and receive data. 
+        /// </remarks>
+        /// <returns>The NamedPipeSocket.</returns>
+        public NamedPipeSocket Accept() 
+        {
+            IntPtr hPipe = Interlocked.Exchange (ref nextPipe, IntPtr.Zero);
+            if (hPipe == IntPtr.Zero)
+                hPipe = CreatePipe ();
 
-            int lastError = Marshal.GetLastWin32Error ();
-			if (!canConnect) {
+			bool connected = false;
+			try {
+				// Connect the named pipe with overlapped structure
+				// in order to make it altertable. This way we will
+				// wake up when someone aborts a thread waiting 
+				// for this pipe.
+				NativeOverlapped overlapped = new NativeOverlapped ();
+				connected = NamedPipeHelper.ConnectNamedPipe (hPipe, ref overlapped);
+
+				int lastError = connected ? 0 : Marshal.GetLastWin32Error ();
 				if (lastError == NamedPipeHelper.ERROR_IO_PENDING) {
 					uint bytesTransferred = 0;
-					if (!GetOverlappedResultEx (hPipe, ref overlapped, out bytesTransferred, Timeout.Infinite, true)) {
+					connected = GetOverlappedResultEx (hPipe, ref overlapped, out bytesTransferred, Timeout.Infinite, true);
+					if (!connected)
 						lastError = Marshal.GetLastWin32Error ();
-						NamedPipeHelper.CloseHandle (hPipe);
-						throw new NamedPipeException (lastError);
-					}
-					canConnect = true;
-				} else if (lastError == NamedPipeHelper.ERROR_PIPE_CONNECTED)
-					canConnect = true;
-			}
+				} else if (lastError == NamedPipeHelper.ERROR_PIPE_CONNECTED || lastError == NamedPipeHelper.ERROR_NO_DATA) {
+					connected = true;
+				}
 
-			if (!canConnect) {
-				NamedPipeHelper.CloseHandle (hPipe);
-				throw new NamedPipeException (lastError);
+				try {
+					nextPipe = CreatePipe ();
+				} catch (NamedPipeException) {
+				}
+
+				if (!connected)
+					throw new NamedPipeException (lastError);
+			} finally {
+				if (!connected)
+					NamedPipeHelper.CloseHandle (hPipe);
 			}
 
 			return new NamedPipeSocket (hPipe);
