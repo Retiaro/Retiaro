@@ -1646,6 +1646,11 @@ handle_stack_args (MonoCompile *cfg, MonoInst **sp, int count)
 			}
 			continue; /* check they are the same locals */
 		}
+		if (outb->cil_code && outb->cil_code < cfg->ip) {
+			/* It was already translated with an empty stack */
+			cfg->unverifiable = TRUE;
+			return;
+		}
 		outb->in_scount = count;
 		outb->in_stack = bb->out_stack;
 	}
@@ -4764,6 +4769,7 @@ inline_method (MonoCompile *cfg, MonoMethod *cmethod, MonoMethodSignature *fsig,
 			printf ("INLINE ABORTED %s (cost %d) %s\n", mono_method_full_name (cmethod, TRUE), costs, msg ? msg : "");
 		}
 		cfg->exception_type = MONO_EXCEPTION_NONE;
+		cfg->unverifiable = FALSE;
 
 		clear_cfg_error (cfg);
 
@@ -4930,7 +4936,7 @@ mini_get_method_allow_open (MonoMethod *m, guint32 token, MonoClass *klass, Mono
 	return method;
 }
 
-static MonoMethod *
+MonoMethod *
 mini_get_method (MonoCompile *cfg, MonoMethod *m, guint32 token, MonoClass *klass, MonoGenericContext *context)
 {
 	ERROR_DECL (error);
@@ -4947,7 +4953,7 @@ mini_get_method (MonoCompile *cfg, MonoMethod *m, guint32 token, MonoClass *klas
 	return method;
 }
 
-static MonoMethodSignature*
+MonoMethodSignature*
 mini_get_signature (MonoMethod *method, guint32 token, MonoGenericContext *context, MonoError *error)
 {
 	MonoMethodSignature *fsig;
@@ -6087,6 +6093,30 @@ branch_target:
 }
 
 /*
+ * check_stack_depths:
+ *
+ *   Check that all the branches to a basic block leave as many values on the stack as it expects.
+ * handle_stack_args () is not called when the stack is empty, so it can't find all the differences.
+ */
+static gboolean
+check_stack_depths (MonoCompile *cfg)
+{
+	MonoBasicBlock *bb;
+	int i;
+
+	for (bb = cfg->bb_entry; bb; bb = bb->next_bb) {
+		for (i = 0; i < bb->out_count; ++i) {
+			MonoBasicBlock *outb = bb->out_bb [i];
+
+			/* A bblock without cil_code is in the middle of the code for an instruction */
+			if (outb->cil_code && !(outb->flags & BB_EXCEPTION_HANDLER) && outb->in_scount != bb->out_scount)
+				return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+/*
  * mono_method_to_ir:
  *
  * Translate the .net IL into linear IR.
@@ -6165,11 +6195,14 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 	dont_verify_stloc |= method->wrapper_type == MONO_WRAPPER_NATIVE_TO_MANAGED;
 	dont_verify_stloc |= method->wrapper_type == MONO_WRAPPER_STELEMREF;
 
-	header = mono_method_get_header_checked (method, cfg->error);
+	if (cfg->reordered_il && cfg->method == method)
+		header = cfg->header;
+	else
+		header = mono_method_get_header_checked (method, cfg->error);
 	if (!header) {
 		mono_cfg_set_exception (cfg, MONO_EXCEPTION_MONO_ERROR);
 		goto exception_exit;
-	} else {
+	} else if (header != cfg->header) {
 		cfg->headers_to_free = g_slist_prepend_mempool (cfg->mempool, cfg->headers_to_free, header);
 	}
 
@@ -6197,7 +6230,8 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 		cfg->coverage_info = mono_profiler_coverage_alloc (cfg->method, header->code_size);
 	}
 
-	if ((cfg->gen_sdb_seq_points && cfg->method == method) || cfg->prof_coverage) {
+	/* The symbol file has the offsets of the original code */
+	if (((cfg->gen_sdb_seq_points && cfg->method == method) || cfg->prof_coverage) && !cfg->reordered_il) {
 		minfo = mono_debug_lookup_method (method);
 		if (minfo) {
 			MonoSymSeqPoint *sps;
@@ -6591,6 +6625,8 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 	skip_dead_blocks = !dont_verify;
 	if (skip_dead_blocks) {
 		original_bb = bb = mono_basic_block_split (method, cfg->error, header);
+		if (!is_ok (cfg->error) && cfg->method == method)
+			cfg->invalid_il = TRUE;
 		CHECK_CFG_ERROR;
 		g_assert (bb);
 	}
@@ -6715,7 +6751,7 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 			if (cfg->prof_coverage) {
 				guint32 cil_offset = ip - header->code;
 				gpointer counter = &cfg->coverage_info->data [cil_offset].count;
-				cfg->coverage_info->data [cil_offset].cil_code = ip;
+				cfg->coverage_info->data [cil_offset].cil_code = cfg->reordered_il ? (guchar *)cfg->original_header->code + mini_get_il_offset (cfg, cil_offset) : ip;
 
 				if (mono_arch_opcode_supported (OP_ATOMIC_ADD_I4)) {
 					MonoInst *one_ins, *load_ins;
@@ -8387,6 +8423,7 @@ calli_end:
 			int table_reg = alloc_preg (cfg);
 			int sum_reg = alloc_preg (cfg);
 			gboolean use_op_switch;
+			MonoBasicBlock *switch_bb;
 
 			n = read32 (ip + 1);
 			--sp;
@@ -8427,7 +8464,11 @@ calli_end:
 			}
 
 			MONO_EMIT_NEW_BIALU_IMM (cfg, OP_ICOMPARE_IMM, -1, src1->dreg, n);
+			switch_bb = cfg->cbb;
 			MONO_EMIT_NEW_BRANCH_BLOCK (cfg, OP_IBGE_UN, default_bblock);
+			/* This is a new bblock, for check_stack_depths () */
+			cfg->cbb->out_scount = switch_bb->out_scount;
+			cfg->cbb->out_stack = switch_bb->out_stack;
 
 			for (i = 0; i < n; ++i)
 				link_bblock (cfg, cfg->cbb, targets [i]);
@@ -11389,9 +11430,6 @@ mono_ldptr:
 			break;
 		}
 		case MONO_CEE_ENDFILTER: {
-			MonoExceptionClause *clause, *nearest;
-			int cc;
-
 			--sp;
 			if ((sp != stack_start) || (sp [0]->type != STACK_I4))
 				UNVERIFIED;
@@ -11400,16 +11438,7 @@ mono_ldptr:
 			MONO_ADD_INS (cfg->cbb, ins);
 			start_new_bblock = 1;
 
-			nearest = NULL;
-			for (cc = 0; cc < header->num_clauses; ++cc) {
-				clause = &header->clauses [cc];
-				if ((clause->flags & MONO_EXCEPTION_CLAUSE_FILTER) &&
-					((next_ip - header->code) > clause->data.filter_offset && (next_ip - header->code) <= clause->handler_offset) &&
-				    (!nearest || (clause->data.filter_offset < nearest->data.filter_offset)))
-					nearest = clause;
-			}
-			g_assert (nearest);
-			if ((next_ip - header->code) != nearest->handler_offset)
+			if (mini_get_filter_end (header, next_ip - header->code) != next_ip - header->code)
 				UNVERIFIED;
 
 			break;
@@ -11692,6 +11721,10 @@ mono_ldptr:
 	cfg->ip = NULL;
 
 	if (cfg->method == method) {
+		if (!check_stack_depths (cfg)) {
+			ip = (guchar*)header->code;
+			UNVERIFIED;
+		}
 		compute_bb_regions (cfg);
 	} else {
 		MonoBasicBlock *bb;
@@ -11733,6 +11766,8 @@ mono_error_exit:
 	if (cfg->verbose_level > 3)
 		g_print ("exiting due to invalid il");
 
+	if (cfg->method == method)
+		cfg->invalid_il = TRUE;
 	set_exception_type_from_invalid_il (cfg, method, ip);
 	goto cleanup;
 

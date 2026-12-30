@@ -1243,6 +1243,25 @@ typedef enum {
 #define vreg_is_ref(cfg, vreg) ((vreg) < (cfg)->vreg_is_ref_len ? (cfg)->vreg_is_ref [(vreg)] : 0)
 #define vreg_is_mp(cfg, vreg) ((vreg) < (cfg)->vreg_is_mp_len ? (cfg)->vreg_is_mp [(vreg)] : 0)
 
+typedef struct {
+	/* Index of the clause in the original header */
+	int index;
+	guint32 try_offset, try_len;
+	guint32 handler_offset, handler_len;
+	guint32 filter_offset;
+} MiniReorderedClause;
+
+/* The body of a method with its basic blocks in another order, see il-reorder.c */
+typedef struct {
+	MonoMemPool *mempool;
+	guint8 *code;
+	guint32 code_size;
+	/* The original offset of each byte of the code, and of its end */
+	guint32 *il_offsets;
+	MiniReorderedClause *clauses;
+	int num_clauses;
+} MiniReorderedIL;
+
 /*
  * Control Flow Graph and compilation unit information
  */
@@ -1383,6 +1402,8 @@ typedef struct {
 	guint            ret_var_is_local : 1;
 	guint            ret_var_set : 1;
 	guint            unverifiable : 1;
+	/* Set if method_to_ir () refused the IL of METHOD */
+	guint            invalid_il : 1;
 	guint            skip_visibility : 1;
 	guint            disable_llvm_implicit_null_checks : 1;
 	guint            disable_reuse_registers : 1;
@@ -1531,6 +1552,10 @@ typedef struct {
 
 	/* Method headers which need to be freed after compilation */
 	GSList *headers_to_free;
+
+	/* If this is set, HEADER has this code instead of the code in ORIGINAL_HEADER */
+	MiniReorderedIL *reordered_il;
+	MonoMethodHeader *original_header;
 
 	/* Used by AOT */
 	guint32 got_offset, ex_info_offset, method_info_offset, method_index;
@@ -2724,6 +2749,20 @@ typedef enum {
 MonoType* mini_get_underlying_type (MonoType *type);
 MonoType* mini_type_get_underlying_type (MonoType *type);
 MonoClass* mini_get_class (MonoMethod *method, guint32 token, MonoGenericContext *context);
+MonoMethod* mini_get_method (MonoCompile *cfg, MonoMethod *m, guint32 token, MonoClass *klass, MonoGenericContext *context);
+MonoMethodSignature* mini_get_signature (MonoMethod *method, guint32 token, MonoGenericContext *context, MonoError *error);
+
+MiniReorderedIL* mini_reorder_il (MonoMethod *method, MonoMethodHeader *header, MonoGenericContext *context, gboolean fold, gboolean *folded);
+MonoMethodHeader* mini_reordered_il_get_header (MiniReorderedIL *il, MonoMethodHeader *header);
+void mini_reordered_il_free (MiniReorderedIL *il);
+guint32 mini_get_filter_end (MonoMethodHeader *header, guint32 offset);
+
+/* The offset in the IL of the method of OFFSET in cfg->header */
+static inline guint32
+mini_get_il_offset (MonoCompile *cfg, guint32 offset)
+{
+	return cfg->reordered_il && offset <= cfg->reordered_il->code_size ? cfg->reordered_il->il_offsets [offset] : offset;
+}
 MonoMethod* mini_get_shared_method_to_register (MonoMethod *method);
 MonoMethod* mini_get_shared_method_full (MonoMethod *method, GetSharedMethodFlags flags, MonoError *error);
 MonoType* mini_get_shared_gparam (MonoType *t, MonoType *constraint);

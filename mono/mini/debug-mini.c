@@ -316,7 +316,7 @@ mono_debug_record_line_number (MonoCompile *cfg, MonoInst *ins, guint32 address)
 	    (ins->cil_code > header->code + header->code_size))
 		return;
 
-	offset = ins->cil_code - header->code;
+	offset = mini_get_il_offset (cfg, ins->cil_code - header->code);
 	if (!info->has_line_numbers) {
 		info->jit->prologue_end = address;
 		info->has_line_numbers = TRUE;
@@ -343,7 +343,7 @@ mono_debug_open_block (MonoCompile *cfg, MonoBasicBlock *bb, guint32 address)
 	    (bb->cil_code > header->code + header->code_size))
 		return;
 
-	offset = bb->cil_code - header->code;
+	offset = mini_get_il_offset (cfg, bb->cil_code - header->code);
 	if (!info->has_line_numbers) {
 		info->jit->prologue_end = address;
 		info->has_line_numbers = TRUE;

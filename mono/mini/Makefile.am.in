@@ -503,6 +503,7 @@ common_sources = \
 	memory-access.c	\
 	intrinsics.c \
 	mini-profiler.c	\
+	il-reorder.c	\
 	interp-stubs.c \
 	llvmonly-runtime.h \
 	llvmonly-runtime.c \

@@ -120,7 +120,7 @@ mono_save_seq_point_info (MonoCompile *cfg, MonoJitInfo *jinfo)
 		SeqPoint *sp = &seq_points [i];
 		MonoInst *ins = (MonoInst *)g_ptr_array_index (cfg->seq_points, i);
 
-		sp->il_offset = ins->inst_imm;
+		sp->il_offset = mini_get_il_offset (cfg, ins->inst_imm);
 		sp->native_offset = ins->inst_offset;
 		if (ins->flags & MONO_INST_NONEMPTY_STACK)
 			sp->flags |= MONO_SEQ_POINT_FLAG_NONEMPTY_STACK;

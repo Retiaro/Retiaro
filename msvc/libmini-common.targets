@@ -77,6 +77,7 @@
     <ClCompile Include="$(MonoSourceLocation)\mono\mini\memory-access.c" />
     <ClCompile Include="$(MonoSourceLocation)\mono\mini\intrinsics.c" />
     <ClCompile Include="$(MonoSourceLocation)\mono\mini\mini-profiler.c" />
+    <ClCompile Include="$(MonoSourceLocation)\mono\mini\il-reorder.c" />
     <ClCompile Include="$(MonoSourceLocation)\mono\mini\interp-stubs.c" />
     <ClInclude Include="$(MonoSourceLocation)\mono\mini\llvmonly-runtime.h" />
     <ClCompile Include="$(MonoSourceLocation)\mono\mini\llvmonly-runtime.c" />

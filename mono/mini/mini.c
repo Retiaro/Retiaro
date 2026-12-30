@@ -1882,6 +1882,8 @@ mono_destroy_compile (MonoCompile *cfg)
 	mono_empty_compile (cfg);
 
 	mono_metadata_free_mh (cfg->header);
+	mono_metadata_free_mh (cfg->original_header);
+	mini_reordered_il_free (cfg->reordered_il);
 
 	g_hash_table_destroy (cfg->spvars);
 	g_hash_table_destroy (cfg->exvars);
@@ -3071,6 +3073,8 @@ mini_method_compile (MonoMethod *method, guint32 opts, MonoDomain *domain, JitFl
 	gboolean gsharedvt_method = FALSE;
 	static gboolean verbose_method_inited;
 	static char **verbose_method_names;
+	MiniReorderedIL *reordered_il = NULL;
+	ERROR_DECL (first_error);
 
 	mono_atomic_inc_i32 (&mono_jit_stats.methods_compiled);
 	MONO_PROFILER_RAISE (jit_begin, (method));
@@ -3248,6 +3252,8 @@ mini_method_compile (MonoMethod *method, guint32 opts, MonoDomain *domain, JitFl
 		cfg->exception_type = MONO_EXCEPTION_TYPE_LOAD;
 		cfg->exception_message = g_strdup (mono_error_get_message (err));
 		mono_error_cleanup (err);
+		mini_reordered_il_free (reordered_il);
+		mono_error_cleanup (first_error);
 		if (MONO_METHOD_COMPILE_END_ENABLED ())
 			MONO_PROBE_METHOD_COMPILE_END (method, FALSE);
 		return cfg;
@@ -3256,9 +3262,16 @@ mini_method_compile (MonoMethod *method, guint32 opts, MonoDomain *domain, JitFl
 	header = cfg->header = mono_method_get_header_checked (cfg->method, cfg->error);
 	if (!header) {
 		mono_cfg_set_exception (cfg, MONO_EXCEPTION_MONO_ERROR);
+		mini_reordered_il_free (reordered_il);
+		mono_error_cleanup (first_error);
 		if (MONO_METHOD_COMPILE_END_ENABLED ())
 			MONO_PROBE_METHOD_COMPILE_END (method, FALSE);
 		return cfg;
+	}
+	if (reordered_il) {
+		cfg->reordered_il = reordered_il;
+		cfg->original_header = header;
+		header = cfg->header = mini_reordered_il_get_header (reordered_il, header);
 	}
 
 	cfg->prof_flags = mono_profiler_get_call_instrumentation_flags (cfg->method);
@@ -3420,17 +3433,45 @@ mini_method_compile (MonoMethod *method, guint32 opts, MonoDomain *domain, JitFl
 					MONO_PROBE_METHOD_COMPILE_END (method, FALSE);
 				return cfg;
 			}
+			/* This is used again */
+			cfg->reordered_il = NULL;
 			mono_destroy_compile (cfg);
 			try_generic_shared = FALSE;
 			goto restart_compile;
 		}
 		g_assert (cfg->exception_type != MONO_EXCEPTION_GENERIC_SHARING_FAILED);
 
+		if (cfg->reordered_il) {
+			/* The offsets in the first error are the ones of the IL of the method */
+			if (cfg->invalid_il && !is_ok (first_error)) {
+				mono_error_cleanup (cfg->error);
+				mono_error_move (cfg->error, first_error);
+			} else {
+				mono_error_cleanup (first_error);
+			}
+		} else if (!compile_aot && (method->wrapper_type == MONO_WRAPPER_NONE || method->wrapper_type == MONO_WRAPPER_DYNAMIC_METHOD)) {
+			/* .NET Framework might accept this method, so try again the way it reads the IL */
+			gboolean folded;
+
+			reordered_il = mini_reorder_il (cfg->method, cfg->header, cfg->generic_context, !cfg->disable_inline, &folded);
+			if (reordered_il && (cfg->invalid_il || folded)) {
+				if (cfg->invalid_il)
+					mono_error_move (first_error, cfg->error);
+				else
+					mono_error_cleanup (cfg->error);
+				mono_destroy_compile (cfg);
+				goto restart_compile;
+			}
+			mini_reordered_il_free (reordered_il);
+		}
+
 		if (MONO_METHOD_COMPILE_END_ENABLED ())
 			MONO_PROBE_METHOD_COMPILE_END (method, FALSE);
 		/* cfg contains the details of the failure, so let the caller cleanup */
 		return cfg;
 	}
+
+	mono_error_cleanup (first_error);
 
 	cfg->stat_basic_blocks += cfg->num_bblocks;
 
