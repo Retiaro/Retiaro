@@ -28,6 +28,7 @@
 
 using System.Collections;
 using System.Collections.Generic;
+using System.Net.Sockets;
 namespace System.Net {
 	sealed class EndPointManager
 	{
@@ -72,46 +73,87 @@ namespace System.Net {
 			if (lp.Path.IndexOf ("//", StringComparison.Ordinal) != -1) // TODO: Code?
 				throw new HttpListenerException (400, "Invalid path.");
 
-			// listens on all the interfaces if host name cannot be parsed by IPAddress.
-			EndPointListener epl = GetEPListener (lp.Host, lp.Port, listener, lp.Secure);
-			epl.AddPrefix (lp, listener);
+			// Listens on all the interfaces when no address of the host can be used.
+			if (!AddPrefix (lp, listener, GetAddresses (lp.Host)))
+				AddPrefix (lp, listener, new [] { IPAddress.Any, IPAddress.IPv6Any });
 		}
 
-		static EndPointListener GetEPListener (string host, int port, HttpListener listener, bool secure)
+		static bool AddPrefix (ListenerPrefix lp, HttpListener listener, IPAddress [] addresses)
 		{
-			IPAddress addr;
-			if (host == "*")
-				addr = IPAddress.Any;
-			else if (IPAddress.TryParse(host, out addr) == false){
+			var added = new List<EndPointListener> ();
+			SocketException error = null;
+			foreach (IPAddress address in addresses) {
 				try {
-#pragma warning disable 618
-					IPHostEntry iphost = Dns.GetHostByName(host);
-#pragma warning restore 618
-					if (iphost != null)
-						addr = iphost.AddressList[0];
-					else
-						addr = IPAddress.Any;
+					EndPointListener epl = GetEPListener (address, lp.Port, listener, lp.Secure);
+					epl.AddPrefix (lp, listener);
+					added.Add (epl);
+				} catch (SocketException e) when (IsMissingAddress (e.SocketErrorCode)) {
+					error = e;
 				} catch {
-					addr = IPAddress.Any;
-				} 
+					foreach (EndPointListener epl in added)
+						epl.RemovePrefix (lp, listener);
+					throw;
+				}
 			}
-			Hashtable p = null;  // Dictionary<int, EndPointListener>
-			if (ip_to_endpoints.ContainsKey (addr)) {
-				p = (Hashtable) ip_to_endpoints [addr];
-			} else {
-				p = new Hashtable ();
-				ip_to_endpoints [addr] = p;
-			}
+			if (added.Count == 0 && error != null && Array.IndexOf (addresses, IPAddress.Any) >= 0)
+				throw error;
+			return added.Count > 0;
+		}
 
-			EndPointListener epl = null;
-			if (p.ContainsKey (port)) {
-				epl = (EndPointListener) p [port];
-			} else {
+		static bool IsMissingAddress (SocketError error)
+		{
+			switch (error) {
+			case SocketError.AddressFamilyNotSupported:
+			case SocketError.AddressNotAvailable:
+			case SocketError.ProtocolNotSupported:
+				return true;
+			default:
+				return false;
+			}
+		}
+
+		static IPAddress [] GetAddresses (string host)
+		{
+			IPAddress address;
+			if (host == "*" || host == "+")
+				return new [] { IPAddress.Any, IPAddress.IPv6Any };
+			if (IPAddress.TryParse (host, out address))
+				return new [] { address };
+			if (string.Equals (host, "localhost", StringComparison.OrdinalIgnoreCase))
+				return new [] { IPAddress.Loopback, IPAddress.IPv6Loopback };
+			try {
+				return Dns.GetHostAddresses (host);
+			} catch (SocketException) {
+				return new IPAddress [0];
+			}
+		}
+
+		static EndPointListener GetEPListener (IPAddress addr, int port, HttpListener listener, bool secure)
+		{
+			Hashtable p = (Hashtable) ip_to_endpoints [addr];  // Dictionary<int, EndPointListener>
+			EndPointListener epl = p == null ? null : (EndPointListener) p [port];
+			if (epl == null) {
 				epl = new EndPointListener (listener, addr, port, secure);
+				if (p == null) {
+					p = new Hashtable ();
+					ip_to_endpoints [addr] = p;
+				}
 				p [port] = epl;
 			}
 
 			return epl;
+		}
+
+		static void RemovePrefix (ListenerPrefix lp, HttpListener listener)
+		{
+			var listeners = new List<EndPointListener> ();
+			foreach (Hashtable p in ip_to_endpoints.Values) {
+				var epl = (EndPointListener) p [lp.Port];
+				if (epl != null)
+					listeners.Add (epl);
+			}
+			foreach (EndPointListener epl in listeners)
+				epl.RemovePrefix (lp, listener);
 		}
 
 		public static void RemoveEndPoint (EndPointListener epl, IPEndPoint ep)
@@ -153,8 +195,7 @@ namespace System.Net {
 			if (lp.Path.IndexOf ("//", StringComparison.Ordinal) != -1)
 				return;
 
-			EndPointListener epl = GetEPListener (lp.Host, lp.Port, listener, lp.Secure);
-			epl.RemovePrefix (lp, listener);
+			RemovePrefix (lp, listener);
 		}
 	}
 }

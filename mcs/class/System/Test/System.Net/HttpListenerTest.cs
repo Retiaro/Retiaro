@@ -659,6 +659,64 @@ namespace MonoTests.System.Net {
 
 			Assert.IsTrue (exceptionOccuredEvent.WaitOne (15 * 1000), "#02");
 		}
+
+		[Test]
+		public void AddressAcceptsAnyName ()
+		{
+			Assert.AreEqual ("201", StatusOf ("127.0.0.1", "127.0.0.1"), "same address");
+			Assert.AreEqual ("201", StatusOf ("127.0.0.1", "any.example"), "name");
+			Assert.AreEqual ("201", StatusOf ("127.0.0.1", "203.0.113.5"), "other address");
+			Assert.AreEqual ("201", StatusOf ("+", "203.0.113.5"), "other address and all the names");
+			Assert.AreEqual ("400", StatusOf ("+", "[2001:db8::1]"), "other address family");
+			Assert.AreEqual ("201", StatusOf ("localhost", "LOCALHOST"), "case");
+			Assert.AreEqual ("400", StatusOf ("localhost", "127.0.0.1"), "address instead of the name");
+		}
+
+		static string StatusOf (string prefix, string host)
+		{
+			int port = NetworkHelpers.FindFreePort ();
+			using (var listener = new HttpListener ()) {
+				listener.Prefixes.Add ("http://" + prefix + ":" + port + "/");
+				listener.Start ();
+				listener.GetContextAsync ().ContinueWith (t => {
+					if (t.Status != TaskStatus.RanToCompletion)
+						return;
+					t.Result.Response.StatusCode = 201;
+					t.Result.Response.Close ();
+				});
+				using (var client = new TcpClient ("127.0.0.1", port)) {
+					client.ReceiveTimeout = 10000;
+					var request = global::System.Text.Encoding.ASCII.GetBytes ("GET / HTTP/1.1\r\nHost: " + host + ":" + port + "\r\nConnection: close\r\n\r\n");
+					client.GetStream ().Write (request, 0, request.Length);
+					return new StreamReader (client.GetStream ()).ReadLine ().Substring (9, 3);
+				}
+			}
+		}
+
+		[Test]
+		public void LocalhostUsesBothAddresses ()
+		{
+			if (!Socket.OSSupportsIPv6)
+				Assert.Ignore ("IPv6 only.");
+
+			int port = NetworkHelpers.FindFreePort ();
+			using (var listener = new HttpListener ()) {
+				listener.Prefixes.Add ("http://localhost:" + port + "/");
+				listener.Start ();
+				foreach (IPAddress address in new [] { IPAddress.Loopback, IPAddress.IPv6Loopback }) {
+					var context = listener.GetContextAsync ();
+					using (var client = new TcpClient (address.AddressFamily)) {
+						client.ReceiveTimeout = 10000;
+						client.Connect (address, port);
+						var request = global::System.Text.Encoding.ASCII.GetBytes ("GET / HTTP/1.1\r\nHost: localhost:" + port + "\r\n\r\n");
+						client.GetStream ().Write (request, 0, request.Length);
+						Assert.IsTrue (context.Wait (10000), address.ToString ());
+						context.Result.Response.Close ();
+						Assert.AreEqual ('H', client.GetStream ().ReadByte (), address.ToString ());
+					}
+				}
+			}
+		}
 	}
 }
 

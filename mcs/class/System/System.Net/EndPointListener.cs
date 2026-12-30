@@ -59,8 +59,15 @@ namespace System.Net {
 
 			endpoint = new IPEndPoint (addr, port);
 			sock = new Socket (addr.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
-			sock.Bind (endpoint);
-			sock.Listen (500);
+			try {
+				if (addr.AddressFamily == AddressFamily.InterNetworkV6)
+					sock.SetSocketOption (SocketOptionLevel.IPv6, SocketOptionName.IPv6Only, true);
+				sock.Bind (endpoint);
+				sock.Listen (500);
+			} catch {
+				sock.Close ();
+				throw;
+			}
 			SocketAsyncEventArgs args = new SocketAsyncEventArgs ();
 			args.UserToken = this;
 			args.Completed += OnAccept;
@@ -141,7 +148,7 @@ namespace System.Net {
 		{
 			HttpListenerRequest req = context.Request;
 			ListenerPrefix prefix;
-			HttpListener listener = SearchListener (req.Url, out prefix);
+			HttpListener listener = SearchListener (req.Url, context.Connection.LocalEndPoint.Address, out prefix);
 			if (listener == null)
 				return false;
 
@@ -158,39 +165,32 @@ namespace System.Net {
 			context.Listener.UnregisterContext (context);
 		}
 
-		HttpListener SearchListener (Uri uri, out ListenerPrefix prefix)
+		HttpListener SearchListener (Uri uri, IPAddress local, out ListenerPrefix prefix)
 		{
 			prefix = null;
 			if (uri == null)
 				return null;
 
-			string host = uri.Host;
+			string host = uri.Host.Trim ('[', ']');
+			IPAddress host_address;
+			if (IPAddress.TryParse (host, out host_address) && host_address.AddressFamily != local.AddressFamily)
+				return null;
+
 			int port = uri.Port;
 			string path = WebUtility.UrlDecode (uri.AbsolutePath);
 			string path_slash = path [path.Length - 1] == '/' ? path : path + "/";
 			
-			HttpListener best_match = null;
-			int best_length = -1;
+			HttpListener best_match = MatchHost (p => string.Equals (p.Host, host, StringComparison.OrdinalIgnoreCase), port, path, path_slash, out prefix);
+			if (best_match != null)
+				return best_match;
 
-			if (host != null && host != "") {
-				Hashtable p_ro = prefixes;
-				foreach (ListenerPrefix p in p_ro.Keys) {
-					string ppath = p.Path;
-					if (ppath.Length < best_length)
-						continue;
-
-					if (p.Host != host || p.Port != port)
-						continue;
-
-					if (path.StartsWith (ppath) || path_slash.StartsWith (ppath)) {
-						best_length = ppath.Length;
-						best_match = (HttpListener) p_ro [p];
-						prefix = p;
-					}
-				}
-				if (best_length != -1)
-					return best_match;
-			}
+			// A prefix with an address accepts any name.
+			best_match = MatchHost (p => {
+				IPAddress address;
+				return IPAddress.TryParse (p.Host, out address) && SameAddress (address, local);
+			}, port, path, path_slash, out prefix);
+			if (best_match != null)
+				return best_match;
 
 			ArrayList list = unhandled;
 			best_match = MatchFromList (host, path, list, out prefix);
@@ -207,6 +207,32 @@ namespace System.Net {
 				return best_match;
 
 			return null;
+		}
+
+		static bool SameAddress (IPAddress a, IPAddress b)
+		{
+			// Without the scope of the link-local addresses.
+			return a.AddressFamily == b.AddressFamily && new IPAddress (a.GetAddressBytes ()).Equals (new IPAddress (b.GetAddressBytes ()));
+		}
+
+		HttpListener MatchHost (Predicate<ListenerPrefix> host, int port, string path, string path_slash, out ListenerPrefix prefix)
+		{
+			prefix = null;
+			HttpListener best_match = null;
+			int best_length = -1;
+			Hashtable p_ro = prefixes;
+			foreach (ListenerPrefix p in p_ro.Keys) {
+				string ppath = p.Path;
+				if (ppath.Length < best_length || p.Port != port || !host (p))
+					continue;
+
+				if (path.StartsWith (ppath) || path_slash.StartsWith (ppath)) {
+					best_length = ppath.Length;
+					best_match = (HttpListener) p_ro [p];
+					prefix = p;
+				}
+			}
+			return best_match;
 		}
 
 		HttpListener MatchFromList (string host, string path, ArrayList list, out ListenerPrefix prefix)
