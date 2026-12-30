@@ -996,6 +996,113 @@ namespace MonoTests.System.Runtime.InteropServices
 			CollectionAssert.AreEqual (new object [] { null }, (object []) VariantRoundTrip (new UnknownWrapper [] { new UnknownWrapper (null) }), "unknown");
 		}
 
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		[return: MarshalAs (UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)]
+		delegate int [] ReturnSafeArrayDelegate (IntPtr count, IntPtr b, IntPtr c, IntPtr d);
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		[return: MarshalAs (UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_UNKNOWN)]
+		delegate object [] ReturnObjectSafeArrayDelegate (IntPtr count, IntPtr b, IntPtr c, IntPtr d);
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate IntPtr OutSafeArraysDelegate (
+			IntPtr a,
+			IntPtr b,
+			[MarshalAs (UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_VARIANT)] out object [,] objects,
+			[MarshalAs (UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)] out int [] numbers);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallCallback (Delegate callback, IntPtr a, IntPtr b, IntPtr c, IntPtr d);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallCallback (
+			Delegate callback,
+			IntPtr a,
+			IntPtr b,
+			[MarshalAs (UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_VARIANT)] out object [,] objects,
+			[MarshalAs (UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)] out int [] numbers);
+
+		[DllImport ("oleaut32")]
+		[return: MarshalAs (UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)]
+		static extern int [] SafeArrayCreateVector (ushort vt, int lowerBound, uint count);
+
+		[DllImport ("oleaut32")]
+		static extern int SafeArrayGetElement (IntPtr array, ref int index, out int value);
+
+		[DllImport ("oleaut32")]
+		static extern int SafeArrayGetElement (IntPtr array, ref int index, out IntPtr value);
+
+		[DllImport ("oleaut32")]
+		static extern int SafeArrayGetUBound (IntPtr array, uint dimension, out int bound);
+
+		[DllImport ("oleaut32")]
+		static extern int SafeArrayDestroy (IntPtr array);
+
+		static IntPtr CallReturningPointer (Delegate callback, int count)
+		{
+			return CallCallback (callback, (IntPtr) count, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+		}
+
+		[Test]
+		public void TestSafeArrayResult ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("SAFEARRAY needs oleaut32");
+
+			CollectionAssert.AreEqual (new int [3], SafeArrayCreateVector ((ushort) VarEnum.VT_I4, 0, 3), "three");
+			CollectionAssert.AreEqual (new int [0], SafeArrayCreateVector ((ushort) VarEnum.VT_I4, 0, 0), "empty");
+			Assert.IsNull (SafeArrayCreateVector (0xffff, 0, 3), "null");
+		}
+
+		[Test]
+		public void TestSafeArrayCallbackResult ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("SAFEARRAY needs oleaut32");
+
+			ReturnSafeArrayDelegate numbers = (count, b, c, d) => null;
+			Assert.AreEqual (IntPtr.Zero, CallReturningPointer (numbers, 0), "null");
+
+			numbers = (count, b, c, d) => new int [] { 7, (int) count };
+			IntPtr array = CallReturningPointer (numbers, 5);
+			int bound, value, index = 1;
+			Assert.AreEqual (0, SafeArrayGetUBound (array, 1, out bound), "bound result");
+			Assert.AreEqual (1, bound, "bound");
+			Assert.AreEqual (0, SafeArrayGetElement (array, ref index, out value), "element result");
+			Assert.AreEqual (5, value, "element");
+			Assert.AreEqual (0, SafeArrayDestroy (array), "destroy");
+
+			object item = new object ();
+			ReturnObjectSafeArrayDelegate objects = (count, b, c, d) => new object [] { item };
+			array = CallReturningPointer (objects, 1);
+			IntPtr unknown, expected = Marshal.GetIUnknownForObject (item);
+			index = 0;
+			Assert.AreEqual (0, SafeArrayGetElement (array, ref index, out unknown), "object result");
+			Assert.AreEqual (expected, unknown, "object");
+			Marshal.Release (unknown);
+			Marshal.Release (expected);
+			Assert.AreEqual (0, SafeArrayDestroy (array), "destroy objects");
+		}
+
+		[Test]
+		public void TestSafeArrayOutArguments ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("SAFEARRAY needs oleaut32");
+
+			OutSafeArraysDelegate callback = delegate (IntPtr a, IntPtr b, out object [,] o, out int [] n) {
+				o = new object [,] { { 1, "two" }, { null, 4 } };
+				n = new int [] { 5, 6, 7 };
+				return (IntPtr) 8;
+			};
+			object [,] objects;
+			int [] numbers;
+			Assert.AreEqual ((IntPtr) 8, CallCallback (callback, IntPtr.Zero, IntPtr.Zero, out objects, out numbers), "result");
+
+			Assert.AreEqual (new object [,] { { 1, "two" }, { null, 4 } }, objects, "objects");
+			Assert.AreEqual (new int [] { 5, 6, 7 }, numbers, "numbers");
+		}
+
 		[ComVisible (true)]
 		[ClassInterface (ClassInterfaceType.AutoDispatch)]
 		public class OptionalArguments

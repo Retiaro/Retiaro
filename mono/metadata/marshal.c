@@ -3443,8 +3443,10 @@ mono_emit_marshal (EmitMarshalContext *m, int argnum, MonoType *t,
 				case MARSHAL_ACTION_CONV_OUT:
 				case MARSHAL_ACTION_CONV_IN:
 				case MARSHAL_ACTION_PUSH:
+				case MARSHAL_ACTION_CONV_RESULT:
 				case MARSHAL_ACTION_MANAGED_CONV_IN:
 				case MARSHAL_ACTION_MANAGED_CONV_OUT:
+				case MARSHAL_ACTION_MANAGED_CONV_RESULT:
 				case MARSHAL_ACTION_MANAGED_INIT_OUT:
 					return mono_cominterop_emit_marshal_safearray (m, argnum, t, spec, conv_arg, conv_arg_type, action);
 			}

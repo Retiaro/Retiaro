@@ -2262,6 +2262,10 @@ emit_native_wrapper_ilgen (MonoImage *image, MonoMethodBuilder *mb, MonoMethodSi
 		case MONO_TYPE_BOOLEAN:
 			mono_emit_marshal (&m, argnum, t, spec, tmp_locals [i], NULL, MARSHAL_ACTION_CONV_OUT);
 			break;
+		case MONO_TYPE_ARRAY:
+			if (t->byref && spec && spec->native == MONO_NATIVE_SAFEARRAY)
+				mono_emit_marshal (&m, argnum, t, spec, tmp_locals [i], NULL, MARSHAL_ACTION_CONV_OUT);
+			break;
 		default:
 			break;
 		}
@@ -6698,6 +6702,7 @@ emit_managed_wrapper_ilgen (MonoMethodBuilder *mb, MonoMethodSignature *invoke_s
 			break;
 		case MONO_TYPE_VALUETYPE:
 		case MONO_TYPE_CLASS:
+		case MONO_TYPE_ARRAY:
 		case MONO_TYPE_SZARRAY:
 			mono_emit_marshal (m, 0, sig->ret, mspecs [0], 0, NULL, MARSHAL_ACTION_MANAGED_CONV_RESULT);
 			break;
@@ -6736,6 +6741,10 @@ emit_managed_wrapper_ilgen (MonoMethodBuilder *mb, MonoMethodSignature *invoke_s
 			case MONO_TYPE_BOOLEAN:
 			case MONO_TYPE_SZARRAY:
 				mono_emit_marshal (m, i, t, mspecs [i + 1], tmp_locals [i], NULL, MARSHAL_ACTION_MANAGED_CONV_OUT);
+				break;
+			case MONO_TYPE_ARRAY:
+				if (spec && spec->native == MONO_NATIVE_SAFEARRAY)
+					mono_emit_marshal (m, i, t, mspecs [i + 1], tmp_locals [i], NULL, MARSHAL_ACTION_MANAGED_CONV_OUT);
 				break;
 			default:
 				break;

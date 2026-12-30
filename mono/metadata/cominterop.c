@@ -4244,14 +4244,14 @@ mono_cominterop_emit_marshal_safearray (EmitMarshalContext *m, int argnum, MonoT
 #ifndef DISABLE_JIT
 	switch (action) {
 	case MARSHAL_ACTION_CONV_IN: {
+		MonoType *int_type = mono_get_int_type ();
+		*conv_arg_type = int_type;
+		conv_arg = mono_mb_add_local (mb, int_type);
+
 		if ((t->attrs & (PARAM_ATTRIBUTE_IN | PARAM_ATTRIBUTE_OUT)) == PARAM_ATTRIBUTE_OUT)
 			break;
 
 		/* conv = mono_marshal_safearray_from_array (array, elem_type); */
-
-		MonoType *int_type = mono_get_int_type ();
-		*conv_arg_type = int_type;
-		conv_arg = mono_mb_add_local (mb, int_type);
 
 		if (t->byref) {
 			mono_mb_emit_ldarg (mb, argnum);
@@ -4341,6 +4341,33 @@ mono_cominterop_emit_marshal_safearray (EmitMarshalContext *m, int argnum, MonoT
 			mono_mb_emit_icall (mb, mono_marshal_safearray_from_array);
 			mono_mb_emit_byte (mb, CEE_STIND_I);
 		}
+
+		break;
+	}
+	case MARSHAL_ACTION_CONV_RESULT: {
+		int safearray_var = mono_mb_add_local (mb, mono_get_int_type ());
+
+		mono_mb_emit_stloc (mb, safearray_var);
+
+		/* result = mono_marshal_safearray_to_array (safearray, typeof(result), elem_type, NULL); */
+		mono_mb_emit_ldloc (mb, safearray_var);
+		mono_mb_emit_ptr (mb, mono_class_from_mono_type_internal (t));
+		mono_mb_emit_icon (mb, elem_type);
+		mono_mb_emit_ptr (mb, NULL);
+		mono_mb_emit_icall (mb, mono_marshal_safearray_to_array);
+		mono_mb_emit_stloc (mb, 3);
+
+		/* mono_marshal_safearray_destroy(safearray); */
+		mono_mb_emit_ldloc (mb, safearray_var);
+		mono_mb_emit_icall (mb, mono_marshal_safearray_destroy);
+
+		break;
+	}
+	case MARSHAL_ACTION_MANAGED_CONV_RESULT: {
+		/* result = mono_marshal_safearray_from_array(result, elem_type) */
+		mono_mb_emit_icon (mb, elem_type);
+		mono_mb_emit_icall (mb, mono_marshal_safearray_from_array);
+		mono_mb_emit_stloc (mb, 3);
 
 		break;
 	}
