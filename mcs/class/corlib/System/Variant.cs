@@ -27,6 +27,7 @@
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -108,9 +109,20 @@ namespace System
 		[FieldOffset(0)]
 		public DECIMAL decVal;
 
+		internal const int DISP_E_PARAMNOTFOUND = unchecked((int)0x80020004);
+
+		// An omitted optional argument is passed as this error.
+		static object GetError(int code)
+		{
+			if (code == DISP_E_PARAMNOTFOUND)
+				return Missing.Value;
+			return code;
+		}
+
 		public static void SetValueAt(object obj, int vt, IntPtr addr)
 		{
-			Type t = obj.GetType();
+			// Only the pointer types can be null here, and VT_VARIANT.
+			Type t = obj?.GetType();
 			switch ((VarEnum)vt)
 			{
 			case VarEnum.VT_I1:
@@ -123,7 +135,7 @@ namespace System
 				*((short*)addr) = (short)obj;
 				break;
 			case VarEnum.VT_UI2:
-				*((ushort*)addr) = (ushort)obj;
+				*((ushort*)addr) = t == typeof(char) ? (char)obj : (ushort)obj;
 				break;
 			case VarEnum.VT_INT:
 			case VarEnum.VT_I4:
@@ -189,15 +201,13 @@ namespace System
 #if FEATURE_COMINTEROP
 			case VarEnum.VT_UNKNOWN:
 				if (t == typeof(UnknownWrapper))
-					*((IntPtr*)addr) = Marshal.GetIUnknownForObject(((UnknownWrapper)obj).WrappedObject);
-				else
-					*((IntPtr*)addr) = Marshal.GetIUnknownForObject(obj);
+					obj = ((UnknownWrapper)obj).WrappedObject;
+				*((IntPtr*)addr) = obj == null ? IntPtr.Zero : Marshal.GetIUnknownForObject(obj);
 				break;
 			case VarEnum.VT_DISPATCH:
 				if (t == typeof(DispatchWrapper))
-					*((IntPtr*)addr) = Marshal.GetIDispatchForObject(((DispatchWrapper)obj).WrappedObject);
-				else
-					*((IntPtr*)addr) = Marshal.GetIDispatchForObject(obj);
+					obj = ((DispatchWrapper)obj).WrappedObject;
+				*((IntPtr*)addr) = obj == null ? IntPtr.Zero : Marshal.GetIDispatchForObject(obj);
 				break;
 #endif
 			default:
@@ -235,10 +245,24 @@ namespace System
 				vt = (short)VarEnum.VT_I2;
 				iVal = (short)obj;
 			}
-			else if (t == typeof(ushort) || t == typeof(char))
+			else if (t == typeof(ushort))
 			{
 				vt = (short)VarEnum.VT_UI2;
 				uiVal = (ushort)obj;
+			}
+			else if (t == typeof(char))
+			{
+				vt = (short)VarEnum.VT_UI2;
+				uiVal = (char)obj;
+			}
+			else if (t == typeof(DBNull))
+			{
+				vt = (short)VarEnum.VT_NULL;
+			}
+			else if (t == typeof(Missing))
+			{
+				vt = (short)VarEnum.VT_ERROR;
+				lVal = DISP_E_PARAMNOTFOUND;
 			}
 			else if (t == typeof(int))
 			{
@@ -313,12 +337,14 @@ namespace System
 			else if (t == typeof (UnknownWrapper))
 			{
 				vt = (short)VarEnum.VT_UNKNOWN;
-				pdispVal = Marshal.GetIUnknownForObject(((UnknownWrapper)obj).WrappedObject);
+				obj = ((UnknownWrapper)obj).WrappedObject;
+				pdispVal = obj == null ? IntPtr.Zero : Marshal.GetIUnknownForObject(obj);
 			}
 			else if (t == typeof (DispatchWrapper))
 			{
 				vt = (short)VarEnum.VT_DISPATCH;
-				pdispVal = Marshal.GetIDispatchForObject(((DispatchWrapper)obj).WrappedObject);
+				obj = ((DispatchWrapper)obj).WrappedObject;
+				pdispVal = obj == null ? IntPtr.Zero : Marshal.GetIDispatchForObject(obj);
 			}
 #endif
 			else if (t.UnderlyingSystemType.IsArray)
@@ -357,6 +383,9 @@ namespace System
 			object obj = null;
 			switch ((VarEnum)vt)
 			{
+			case VarEnum.VT_NULL:
+				obj = DBNull.Value;
+				break;
 			case VarEnum.VT_I1:
 				obj = (sbyte)Marshal.ReadByte(addr);
 				break;
@@ -370,6 +399,8 @@ namespace System
 				obj = (ushort)Marshal.ReadInt16(addr);
 				break;
 			case VarEnum.VT_ERROR:
+				obj = GetError(Marshal.ReadInt32(addr));
+				break;
 			case VarEnum.VT_INT:
 			case VarEnum.VT_I4:
 				obj = Marshal.ReadInt32(addr);
@@ -447,6 +478,9 @@ namespace System
 			object obj = null;
 			switch ((VarEnum)vt)
 			{
+			case VarEnum.VT_NULL:
+				obj = DBNull.Value;
+				break;
 			case VarEnum.VT_I1:
 			obj = cVal;
 			break;
@@ -460,6 +494,8 @@ namespace System
 				obj = uiVal;
 				break;
 			case VarEnum.VT_ERROR:
+				obj = GetError(lVal);
+				break;
 			case VarEnum.VT_INT:
 			case VarEnum.VT_I4:
 				obj = lVal;

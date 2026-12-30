@@ -923,6 +923,151 @@ namespace MonoTests.System.Runtime.InteropServices
 			public BRECORD brecord;
 		}
 
+		static void CheckVariant (object obj, VarEnum vt, long value, object expected)
+		{
+			IntPtr native = Marshal.AllocCoTaskMem (Marshal.SizeOf (typeof (VariantStruct)));
+			try {
+				Marshal.StructureToPtr (default (VariantStruct), native, false);
+				Marshal.GetNativeVariantForObject (obj, native);
+				VariantStruct variant = (VariantStruct) Marshal.PtrToStructure (native, typeof (VariantStruct));
+				Assert.AreEqual (vt, (VarEnum) variant.vt, "vt");
+				if (vt != VarEnum.VT_NULL)
+					Assert.AreEqual (value, vt == VarEnum.VT_UI2 ? (ushort) variant.l : (uint) variant.l, "value");
+				Assert.AreEqual (expected, Marshal.GetObjectForNativeVariant (native), "object");
+			} catch (PlatformNotSupportedException) { // FULLAOT
+				Assert.Ignore ("Platform doesn't support Marshal.GetNativeVariantForObject");
+			} finally {
+				Marshal.FreeCoTaskMem (native);
+			}
+		}
+
+		[Test]
+		public void TestDBNullVariant ()
+		{
+			CheckVariant (DBNull.Value, VarEnum.VT_NULL, 0, DBNull.Value);
+		}
+
+		[Test]
+		public void TestMissingVariant ()
+		{
+			CheckVariant (Type.Missing, VarEnum.VT_ERROR, 0x80020004, Type.Missing);
+			CheckVariant (new ErrorWrapper (5), VarEnum.VT_ERROR, 5, 5);
+		}
+
+		[Test]
+		public void TestCharVariant ()
+		{
+			CheckVariant ('A', VarEnum.VT_UI2, 65, (ushort) 65);
+		}
+
+		[Test]
+		public void TestNullWrapperVariant ()
+		{
+			CheckVariant (new DispatchWrapper (null), VarEnum.VT_DISPATCH, 0, null);
+			CheckVariant (new UnknownWrapper (null), VarEnum.VT_UNKNOWN, 0, null);
+		}
+
+		static object VariantRoundTrip (object obj)
+		{
+			IntPtr native = Marshal.AllocCoTaskMem (Marshal.SizeOf (typeof (VariantStruct)));
+			try {
+				Marshal.StructureToPtr (default (VariantStruct), native, false);
+				Marshal.GetNativeVariantForObject (obj, native);
+				return Marshal.GetObjectForNativeVariant (native);
+			} finally {
+				Marshal.FreeCoTaskMem (native);
+			}
+		}
+
+		[Test]
+		public void TestArrayVariant ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("SAFEARRAY needs oleaut32");
+
+			CollectionAssert.AreEqual (new object [] { DBNull.Value, Type.Missing, null, true, 1 },
+				(object []) VariantRoundTrip (new object [] { DBNull.Value, Type.Missing, null, true, 1 }), "object");
+			CollectionAssert.AreEqual (new string [] { null, "a" }, (string []) VariantRoundTrip (new string [] { null, "a" }), "string");
+			CollectionAssert.AreEqual (new ushort [] { 97 }, (ushort []) VariantRoundTrip (new char [] { 'a' }), "char");
+			CollectionAssert.AreEqual (new int [] { 5 }, (int []) VariantRoundTrip (new DayOfWeek [] { DayOfWeek.Friday }), "enum");
+			CollectionAssert.AreEqual (new uint [] { 0x80020004 },
+				(uint []) VariantRoundTrip (new ErrorWrapper [] { new ErrorWrapper (unchecked ((int) 0x80020004)) }), "error");
+			CollectionAssert.AreEqual (new object [] { null }, (object []) VariantRoundTrip (new DispatchWrapper [] { new DispatchWrapper (null) }), "dispatch");
+			CollectionAssert.AreEqual (new object [] { null }, (object []) VariantRoundTrip (new UnknownWrapper [] { new UnknownWrapper (null) }), "unknown");
+		}
+
+		[ComVisible (true)]
+		[ClassInterface (ClassInterfaceType.AutoDispatch)]
+		public class OptionalArguments
+		{
+			public string Required (object value) { return "called"; }
+			public string RequiredInt (int value) { return "called"; }
+			public string Optional ([Optional] object value) { return value == Type.Missing ? "missing" : "other"; }
+			public string OptionalInt ([Optional] int value) { return "called"; }
+			public string Default (int value = 5) { return value.ToString (); }
+			public string String (string value) { return value == null ? "null" : "other"; }
+			public string Object (object value) { return value == DBNull.Value ? "DBNull" : "other"; }
+		}
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate int GetIDsOfNamesDelegate (IntPtr self, ref Guid riid, ref IntPtr names, int count, int lcid, out int id);
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate int InvokeDelegate (IntPtr self, int id, ref Guid riid, int lcid, short flags, IntPtr [] dispParams, IntPtr result, IntPtr excepInfo, IntPtr argErr);
+
+		static T GetComMethod<T> (IntPtr obj, int slot)
+		{
+			IntPtr method = Marshal.ReadIntPtr (Marshal.ReadIntPtr (obj), slot * IntPtr.Size);
+			return (T) (object) Marshal.GetDelegateForFunctionPointer (method, typeof (T));
+		}
+
+		static void CheckDispatchCall (string name, VarEnum vt, long value, int expectedResult, string expected)
+		{
+			int size = Marshal.SizeOf (typeof (VariantStruct));
+			IntPtr dispatch = Marshal.GetIDispatchForObject (new OptionalArguments ());
+			IntPtr variants = Marshal.AllocCoTaskMem (2 * size);
+			IntPtr nativeName = Marshal.StringToCoTaskMemUni (name);
+			try {
+				Guid guid = Guid.Empty;
+				int id;
+				Assert.AreEqual (0, GetComMethod<GetIDsOfNamesDelegate> (dispatch, 5) (dispatch, ref guid, ref nativeName, 1, 0, out id), name);
+
+				IntPtr result = new IntPtr (variants.ToInt64 () + size);
+				Marshal.StructureToPtr (new VariantStruct { vt = (short) vt, l = value }, variants, false);
+				Marshal.StructureToPtr (default (VariantStruct), result, false);
+				// DISPPARAMS: arguments, names, and the two counts
+				IntPtr [] dispParams = { variants, IntPtr.Zero, new IntPtr (1), IntPtr.Zero };
+				int hr = GetComMethod<InvokeDelegate> (dispatch, 6) (dispatch, id, ref guid, 0, 1, dispParams, result, IntPtr.Zero, IntPtr.Zero);
+				Assert.AreEqual (expectedResult, hr, name);
+				Assert.AreEqual (expected, Marshal.GetObjectForNativeVariant (result), name);
+			} finally {
+				Marshal.FreeCoTaskMem (nativeName);
+				Marshal.FreeCoTaskMem (variants);
+				Marshal.Release (dispatch);
+			}
+		}
+
+		[Test]
+		public void TestDispatchOmittedArgument ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("IDispatch needs Windows");
+
+			const int omitted = unchecked ((int) 0x80020004);
+			CheckDispatchCall ("Required", VarEnum.VT_ERROR, omitted, unchecked ((int) 0x80070057), null);
+			CheckDispatchCall ("RequiredInt", VarEnum.VT_ERROR, omitted, unchecked ((int) 0x80070057), null);
+			CheckDispatchCall ("Optional", VarEnum.VT_ERROR, omitted, 0, "missing");
+			CheckDispatchCall ("OptionalInt", VarEnum.VT_ERROR, omitted, unchecked ((int) 0x80020005), null);
+			CheckDispatchCall ("Default", VarEnum.VT_ERROR, omitted, 0, "5");
+			CheckDispatchCall ("Default", VarEnum.VT_ERROR, 7, 0, "7");
+			IntPtr code = Marshal.AllocCoTaskMem (4);
+			Marshal.WriteInt32 (code, omitted);
+			CheckDispatchCall ("Default", VarEnum.VT_BYREF | VarEnum.VT_ERROR, code.ToInt64 (), 0, "5");
+			Marshal.FreeCoTaskMem (code);
+			CheckDispatchCall ("String", VarEnum.VT_NULL, 0, 0, "null");
+			CheckDispatchCall ("Object", VarEnum.VT_NULL, 0, 0, "DBNull");
+		}
+
 		[Test]
 		public void TestStringToVariant () {
 			IntPtr nativeVariant = Marshal.AllocCoTaskMem (Marshal.SizeOf(typeof(VariantStruct)));

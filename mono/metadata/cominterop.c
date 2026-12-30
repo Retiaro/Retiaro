@@ -2483,13 +2483,16 @@ cominterop_setup_marshal_context (EmitMarshalContext *m, MonoMethod *method)
 
 static MonoMarshalVariant vt_from_class (MonoClass *klass)
 {
+	if (m_class_is_enumtype (klass))
+		klass = m_class_get_element_class (klass);
+
 	if (klass == mono_defaults.sbyte_class)
 		return MONO_VARIANT_I1;
 	else if (klass == mono_defaults.byte_class)
 		return MONO_VARIANT_UI1;
 	else if (klass == mono_defaults.int16_class)
 		return MONO_VARIANT_I2;
-	else if (klass == mono_defaults.uint16_class)
+	else if (klass == mono_defaults.uint16_class || klass == mono_defaults.char_class)
 		return MONO_VARIANT_UI2;
 	else if (klass == mono_defaults.int32_class)
 		return MONO_VARIANT_I4;
@@ -4834,16 +4837,16 @@ mono_marshal_safearray_from_array_impl (MonoArrayHandle rarray, guint32 vt, Mono
 		if (mono_marshal_safearray_get_value_internal (safearray, idx, &val) >= 0) {
 			gpointer arg [1] = { &i };
 			MonoObject* obj = mono_runtime_invoke_checked (get_value, (MonoObject*)array, arg, error);
-			if (mono_error_set_pending_exception (error)) {
-				ves_icall_System_Variant_SafeArrayDestroyInternal (safearray, error);
+			if (!is_ok (error)) {
+				mono_marshal_safearray_end (safearray, NULL);
 				safearray = NULL;
 				goto leave;
 			}
 
 			gpointer args [3] = { obj, &vt, &val };
 			mono_runtime_invoke_checked (set_value_at, NULL, args, error);
-			if (mono_error_set_pending_exception (error)) {
-				ves_icall_System_Variant_SafeArrayDestroyInternal (safearray, error);
+			if (!is_ok (error)) {
+				mono_marshal_safearray_end (safearray, NULL);
 				safearray = NULL;
 				goto leave;
 			}
@@ -4907,9 +4910,9 @@ mono_marshal_safearray_to_array_impl (gpointer safearray, MonoClass *aclass, gin
 		case VT_UI1: klass = mono_defaults.byte_class; break;
 		case VT_I2: klass = mono_defaults.int16_class; break;
 		case VT_UI2: klass = mono_defaults.uint16_class; break;
-		case VT_ERROR:
 		case VT_INT:
 		case VT_I4: klass = mono_defaults.int32_class; break;
+		case VT_ERROR:
 		case VT_UINT:
 		case VT_UI4: klass = mono_defaults.uint32_class; break;
 		case VT_I8: klass = mono_defaults.int64_class; break;
@@ -5011,7 +5014,7 @@ mono_marshal_safearray_to_array_impl (gpointer safearray, MonoClass *aclass, gin
 	else
 	{
 		array = mono_array_new_full_checked (mono_domain_get (), aclass, sizes, bounds, error);
-		if (mono_error_set_pending_exception (error))
+		if (!is_ok (error))
 			goto leave;
 	}
 
@@ -5028,18 +5031,23 @@ mono_marshal_safearray_to_array_impl (gpointer safearray, MonoClass *aclass, gin
 
 	MONO_STATIC_POINTER_INIT_END (MonoMethod, get_value_at)
 
+	/* the errors are plain numbers in an array, even the one that means "omitted argument" */
+	gint32 elem_vt = vt;
+	if (vt == VT_ERROR)
+		elem_vt = m_class_get_element_class (aclass) == mono_defaults.uint32_class ? VT_UI4 : VT_I4;
+
 	for (i = 0, d = 0; d < dim; i++) {
 		MonoObject* obj = NULL;
 		if (mono_marshal_safearray_get_value_internal (safearray, idx, &val) >= 0) {
-			gpointer args [2] = { &vt, &val };
+			gpointer args [2] = { &elem_vt, &val };
 			obj = mono_runtime_invoke_checked (get_value_at, NULL, args, error);
-			if (mono_error_set_pending_exception (error))
+			if (!is_ok (error))
 				goto leave;
 		}
 
 		gpointer args [2] = { obj, &i };
 		obj = mono_runtime_invoke_checked (set_value, (MonoObject*)array, args, error);
-		if (mono_error_set_pending_exception (error))
+		if (!is_ok (error))
 			goto leave;
 
 		/* advance to next element */

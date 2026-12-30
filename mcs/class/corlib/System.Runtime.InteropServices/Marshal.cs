@@ -2128,7 +2128,7 @@ namespace System.Runtime.InteropServices
 			case VarEnum.VT_ERROR:
 				conv = Array.CreateInstance(typeof (ErrorWrapper), lengths, bounds);
 				foreach (object o in array)
-					conv.SetValueImpl(new ErrorWrapper(o), i++);
+					conv.SetValueImpl(new ErrorWrapper(o is uint code ? unchecked ((int)code) : o), i++);
 				break;
 			case VarEnum.VT_DISPATCH:
 				conv = Array.CreateInstance(typeof (DispatchWrapper), lengths, bounds);
@@ -2170,6 +2170,19 @@ namespace System.Runtime.InteropServices
 			}
 			bool vtbyref = (vt & (short)VarEnum.VT_BYREF) != 0;
 			vt &= ~((short)VarEnum.VT_BYREF);
+
+			// The caller omitted the argument
+			if (vt == (short)VarEnum.VT_ERROR &&
+			    (vtbyref ? *((int*)varg->pdispVal) : varg->lVal) == Variant.DISP_E_PARAMNOTFOUND)
+			{
+				if (parm.HasDefaultValue)
+					return parm.DefaultValue;
+				if (!parm.IsOptional)
+					throw new ArgumentException();
+				if (t != typeof (object))
+					throw new COMException(string.Empty, unchecked ((int)0x80020005));  // DISP_E_TYPEMISMATCH
+				return Missing.Value;
+			}
 
 			if (t == typeof (object) || t.IsInterface ||
 			   (t.IsClass && t != typeof (string) && t != typeof (StringBuilder) && t != typeof (BStrWrapper)))
@@ -2238,6 +2251,8 @@ namespace System.Runtime.InteropServices
 			if (vt == (short)VarEnum.VT_RECORD || (vt & (short)VarEnum.VT_ARRAY) != 0)
 				throw new ArgumentException();
 			arg = GetObjectForNativeVariant((IntPtr)varg);
+			if (arg is DBNull && t.IsClass)
+				return null;
 			if (!t.IsInstanceOfType(arg))
 				arg = Convert.ChangeType(arg, t);
 			return arg;
@@ -2464,6 +2479,8 @@ namespace System.Runtime.InteropServices
 				}
 				else if (e is OverflowException)
 					return unchecked ((int)0x8002000A);  // DISP_E_OVERFLOW
+				else if (e is COMException)
+					return e.HResult;
 				return unchecked ((int)0x80070057);  // E_INVALIDARG
 			}
 
