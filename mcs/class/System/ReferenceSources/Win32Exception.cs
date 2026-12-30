@@ -18,13 +18,20 @@ namespace System.ComponentModel
 		{
 #if !MOBILE
 			if (Environment.IsRunningOnWindows) {
-				StringBuilder sb = new StringBuilder (256);
+				for (int size = 256; size < 65 * 1024; size *= 4) {
+					StringBuilder sb = new StringBuilder (size);
 
-				int result = FormatMessage (0x1200 /* FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_FROM_SYSTEM */,
-					IntPtr.Zero, (uint)error, 0, sb, sb.Capacity, null);
+					int result = FormatMessage (0x1200 /* FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_FROM_SYSTEM */,
+						IntPtr.Zero, (uint)error, 0, sb, sb.Capacity, null);
 
-				if (result != 0)
-					return sb.ToString ();
+					if (result != 0) {
+						int length = sb.Length;
+						while (length > 0 && (sb [length - 1] <= 32 || sb [length - 1] == '.'))
+							length--;
+						return sb.ToString (0, length);
+					}
+				}
+				return "Unknown error (0x" + Convert.ToString (error, 16) + ")";
 			}
 #endif
 

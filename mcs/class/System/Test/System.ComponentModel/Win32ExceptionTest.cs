@@ -77,6 +77,25 @@ namespace MonoTests.System.ComponentModel
 			Assert.AreEqual (int.MaxValue, ex.NativeErrorCode, "#C5");
 		}
 
+		[DllImport ("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+		static extern IntPtr GetModuleHandle (string name);
+
+		[Test]
+		public void SystemMessage ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("The messages come from Windows.");
+
+			string message = new Win32Exception (5).Message;
+			Assert.AreEqual (message.TrimEnd (new[] { '.', '\r', '\n', ' ' }), message, "#1");
+			Assert.AreEqual ("Unknown error (0x1e240)", new Win32Exception (123456).Message, "#2");
+			Assert.IsTrue (new Win32Exception (560).Message.Length > 256, "#3");
+
+			GetModuleHandle ("missing.dll");
+			new Win32Exception (5);
+			Assert.AreEqual (126, Marshal.GetLastWin32Error (), "#4");
+		}
+
 		[Test] // ctor (string)
 		public void Constructor2 ()
 		{
