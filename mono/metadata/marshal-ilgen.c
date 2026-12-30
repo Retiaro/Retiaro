@@ -535,7 +535,18 @@ emit_ptr_to_object_conv (MonoMethodBuilder *mb, MonoType *type, MonoMarshalConv 
 	}
 	case MONO_MARSHAL_CONV_ARRAY_LPARRAY: {
 		char *msg = g_strdup_printf ("Structure field of type %s can't be marshalled as LPArray", m_class_get_name (mono_class_from_mono_type_internal (type)));
+		int pos;
+
+		/* The length of a native array is unknown, but a null pointer is a null array */
+		mono_mb_emit_ldloc (mb, 0);
+		mono_mb_emit_byte (mb, CEE_LDIND_I);
+		pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
 		mono_mb_emit_exception_marshal_directive (mb, msg);
+		mono_mb_patch_branch (mb, pos);
+
+		mono_mb_emit_ldloc (mb, 1);
+		mono_mb_emit_byte (mb, CEE_LDNULL);
+		mono_mb_emit_byte (mb, CEE_STIND_REF);
 		break;
 	}
 

@@ -35,6 +35,63 @@ namespace MonoTests.System
 	[TestFixture]
 	public class UriTest3
 	{
+		// Returns the results of a domain whose applications target the given framework.
+		static string InDomain (string framework)
+		{
+			AppDomain ad = AppDomain.CreateDomain ("target", null, new AppDomainSetup {
+				ApplicationBase = AppDomain.CurrentDomain.BaseDirectory, TargetFrameworkName = framework });
+			try {
+				ad.DoCallBack (SetResult);
+				return ad.SetupInformation.TargetFrameworkName + " " + ad.GetData ("result");
+			} finally {
+				AppDomain.Unload (ad);
+			}
+		}
+
+		static void SetResult ()
+		{
+			AppDomain.CurrentDomain.SetData ("result", new Uri ("http://e.com/%28").ToString ());
+		}
+
+		[Test]
+		[Category ("MultipleAppDomains")]
+		public void ReservedCharacters_TargetFramework ()
+		{
+			Assert.AreEqual (".NETFramework,Version=v4.7.1 http://e.com/(", InDomain (".NETFramework,Version=v4.7.1"), "#1");
+			Assert.AreEqual (".NETFramework,Version=v4.7.2 http://e.com/%28", InDomain (".NETFramework,Version=v4.7.2"), "#2");
+			Assert.AreEqual (".NETFramework,Version=v4.8.1 http://e.com/%28", InDomain (".NETFramework,Version=v4.8.1"), "#3");
+		}
+
+		[Test]
+		public void UnicodeWithoutAuthority ()
+		{
+			foreach (string s in new [] { "test:\u00e9", "test:/\u00e9 a", "urn:\u00e9:b", "test:\u00e9?a#b" })
+				Assert.AreEqual (s, new Uri (s).ToString (), s);
+		}
+
+		[Test]
+		public void IdnHost_UnsafeCharacters ()
+		{
+			// These characters become ASCII ones that separate the parts of a URI.
+			foreach (string s in new [] { "http://ex\u2100ample.com/", "http://a\uff0fb.com/", "http://a\uff03b.com/" }) {
+				Uri uri = new Uri (s);
+				string host;
+				Assert.Throws<UriFormatException> (() => host = uri.IdnHost, s);
+			}
+			Assert.AreEqual ("xn--bcher-kva.example", new Uri ("http://b\u00fccher.example/").IdnHost);
+		}
+
+		[Test]
+		public void TooLongOnceEscaped ()
+		{
+			// Each character takes nine once escaped, and a Uri cannot hold more than 65535.
+			string s = "http://example.com/" + new string ('\ue000', 10000);
+			Uri uri;
+			Assert.IsFalse (Uri.TryCreate (s, UriKind.Absolute, out uri), "#1");
+			Assert.IsFalse (Uri.TryCreate (s, UriKind.RelativeOrAbsolute, out uri), "#2");
+			Assert.Throws<UriFormatException> (() => new Uri (s), "#3");
+		}
+
 		private const string absolute = "http://www.example.com/CAS";
 		private const string relative = "server.com/directory/";
 

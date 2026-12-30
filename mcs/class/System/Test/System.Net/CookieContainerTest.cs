@@ -42,6 +42,19 @@ using NUnit.Framework;
 namespace MonoTests.System.Net {
 	[TestFixture]
 	public class CookieContainerTest {
+		[Test]
+		public void SetCookies_EmptyEntries ()
+		{
+			Uri uri = new Uri ("http://example.com/");
+			CookieContainer cc = new CookieContainer ();
+			cc.SetCookies (uri, "a=1,, b=2");
+			Assert.AreEqual (2, cc.GetCookies (uri).Count, "#1");
+
+			cc = new CookieContainer ();
+			cc.SetCookies (uri, ", a=1");
+			Assert.AreEqual (1, cc.GetCookies (uri).Count, "#2");
+		}
+
 		[Test] // .ctor ()
 		public void Constructor1 ()
 		{

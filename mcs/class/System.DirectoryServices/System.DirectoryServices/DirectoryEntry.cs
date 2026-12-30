@@ -68,6 +68,7 @@ namespace System.DirectoryServices
 		private bool _Nflag = false;
 		private bool _usePropertyCache=true;
 		private bool _inPropertiesLoading;
+		private object _native;
 
 		/// <summary>
 		/// Returns entry's Fully distinguished name.
@@ -176,7 +177,25 @@ namespace System.DirectoryServices
 		/// <param name="adsObject"> native active directory object</param>
 		public DirectoryEntry(object adsObject)
 		{
-			 throw new NotImplementedException();
+			if (adsObject == null || !Marshal.IsComObject (adsObject))
+				throw new ArgumentException ("adsObject");
+			_native = adsObject;
+			_Path = (string) AdsiObject.GetValue (adsObject, "ADsPath");
+		}
+
+		internal bool IsNative
+		{
+			get { return _native != null || AdsiObject.IsNativePath (_Path); }
+		}
+
+		// The ADSI object, for a path that is not LDAP
+		internal object Native
+		{
+			get {
+				if (_native == null)
+					_native = AdsiObject.Open (_Path, _Username, _Password, _AuthenticationType);
+				return _native;
+			}
 		}
 
 		/// <summary>
@@ -283,6 +302,8 @@ namespace System.DirectoryServices
 		{
 			get 
 			{
+				if (IsNative)
+					return new DirectoryEntries (this);
 				_Children = new DirectoryEntries(ADsPath, conn);
 				return _Children;
 			}
@@ -323,6 +344,8 @@ namespace System.DirectoryServices
 		public string Name 
 		{
 			get								{
+				if (IsNative)
+					return (string) AdsiObject.GetValue (Native, "Name");
 				if(_Name==null)				{
 					if(CheckEntry(conn,ADsPath))
 						InitEntry();
@@ -343,6 +366,8 @@ namespace System.DirectoryServices
 		public DirectoryEntry Parent 
 		{
 			get			{
+				if (IsNative)
+					return new DirectoryEntry ((string) AdsiObject.GetValue (Native, "Parent"), _Username, _Password, _AuthenticationType);
 				if(_Parent==null)				{
 					if(CheckEntry(conn,ADsPath))
 						InitEntry();
@@ -387,6 +412,8 @@ namespace System.DirectoryServices
 		{
 			[MonoTODO]
 			get			{
+				if (IsNative)
+					return Native;
 				throw new NotImplementedException();
 			}
 		}
@@ -528,6 +555,9 @@ namespace System.DirectoryServices
 					_Path = String.Empty;
 				else
 					_Path = value;
+				_native = null;
+				if (IsNative)
+					_Properties = null;
 			}
 		}
 
@@ -576,6 +606,8 @@ namespace System.DirectoryServices
 		public string SchemaClassName 
 		{
 			get			{
+				if (IsNative)
+					return (string) AdsiObject.GetValue (Native, "Class");
 				if(_SchemaClassName==null)				{
 						_SchemaClassName = FindAttrValue("structuralObjectClass");
 				}
@@ -679,7 +711,7 @@ namespace System.DirectoryServices
 				// load properties into a different collection 
 				// to preserve original collection state if exception occurs
 				PropertyCollection properties = new PropertyCollection (this);
-				if (forceLoad && !Nflag)				
+				if (forceLoad && !Nflag && !IsNative)				
 					LoadProperties (properties,null);
 
 				_Properties = properties ;
@@ -846,6 +878,7 @@ namespace System.DirectoryServices
 		/// </remarks>
 		public void Close()
 		{
+			_native = null;
 			if (_conn != null && _conn.Connected) {
 				_conn.Disconnect();
 			}
@@ -894,6 +927,9 @@ namespace System.DirectoryServices
 		/// </returns>
 		public static bool Exists(string path)
 		{
+			if (AdsiObject.IsNativePath (path))
+				return AdsiObject.Exists (path);
+
 			LdapConnection aconn=new LdapConnection();
 			LdapUrl lurl=new LdapUrl(path);
 			aconn.Connect(lurl.Host,lurl.Port);
@@ -973,6 +1009,9 @@ namespace System.DirectoryServices
 		public object Invoke(string methodName,
 			params object[] args)
 		{
+			if (IsNative) {
+				return AdsiObject.InvokeMethod (Native, methodName, args);
+			}
 			throw new NotImplementedException();
 		}
 
@@ -988,6 +1027,9 @@ namespace System.DirectoryServices
 		[MonoNotSupported ("")]
 		public object InvokeGet (string propertyName)
 		{
+			if (IsNative)
+				return AdsiObject.GetValue (Native, propertyName);
+
 			throw new NotImplementedException ();
 		}
 
@@ -1044,6 +1086,10 @@ namespace System.DirectoryServices
 
 		private void CommitEntry()
 		{
+			if (IsNative) {
+				CommitNative ();
+				return;
+			}
 			PropertyCollection properties = GetProperties(false);
 			if(!Nflag)
 			{
@@ -1105,6 +1151,40 @@ namespace System.DirectoryServices
 			}
 		}
 
+		private void CommitNative ()
+		{
+			const int ADS_PROPERTY_CLEAR = 1, ADS_PROPERTY_UPDATE = 2;
+			PropertyCollection properties = GetProperties (false);
+
+			foreach (string name in properties.PropertyNames) {
+				PropertyValueCollection values = properties [name];
+				if (!values.Mbit)
+					continue;
+				if (values.Count == 1)
+					AdsiObject.Call (Native, "Put", name, values [0]);
+				else
+					AdsiObject.Call (Native, "PutEx", values.Count == 0 ? ADS_PROPERTY_CLEAR : ADS_PROPERTY_UPDATE, name, values.Value);
+				values.Mbit = false;
+			}
+			AdsiObject.Call (Native, "SetInfo");
+			Nflag = false;
+		}
+
+		// The attributes of a native object are read when they are asked for
+		internal void LoadNativeProperty (string name, PropertyValueCollection values)
+		{
+			object [] loaded = AdsiObject.GetAttribute (Native, name);
+			if (loaded == null)
+				return;
+			_inPropertiesLoading = true;
+			try {
+				values.AddRange (loaded);
+				values.Mbit = false;
+			} finally {
+				_inPropertiesLoading = false;
+			}
+		}
+
 		internal void CommitDeferred()
 		{
 			if (!_inPropertiesLoading && !UsePropertyCache && !Nflag) 
@@ -1128,6 +1208,11 @@ namespace System.DirectoryServices
 		/// </summary>
 		public void RefreshCache ()
 		{
+			if (IsNative) {
+				AdsiObject.Call (Native, "GetInfo");
+				_Properties = null;
+				return;
+			}
 			// note that GetProperties must be called with false, elswere infinite loop will be caused
 			PropertyCollection properties = new PropertyCollection ();
 			LoadProperties(properties, null);

@@ -48,6 +48,7 @@ namespace System.DirectoryServices
 		private string _Bpass=null;
 		private string _Basedn=null;
 		private ArrayList m_oValues=null;
+		private DirectoryEntry _native=null;
 
 
 		/// <summary> Initializes the Connection and other properties.
@@ -141,6 +142,12 @@ namespace System.DirectoryServices
 			_Conn = lc;
 		}
 
+		// The children of an object that ADSI manages
+		internal DirectoryEntries (DirectoryEntry parent)
+		{
+			_native = parent;
+		}
+
 		public SchemaNameCollection SchemaFilter {
 			[MonoTODO]
 			get { throw new NotImplementedException ("System.DirectoryServices.DirectoryEntries.SchemaFilter"); }
@@ -148,6 +155,8 @@ namespace System.DirectoryServices
 
 		public  IEnumerator GetEnumerator()
 		{
+			if (_native != null)
+				throw new NotImplementedException ("Enumeration of the children of a native ADSI object");
 			m_oValues= new ArrayList();
 			string[] attrs={"objectClass"};
 			LdapSearchResults lsc= Conn.Search(	Basedn,
@@ -188,6 +197,8 @@ namespace System.DirectoryServices
 		/// </param>
 		public DirectoryEntry Add(	string name,string schemaClassName)
 		{
+			if (_native != null)
+				return new DirectoryEntry (AdsiObject.CreateChild (_native.Native, schemaClassName, name)) { Nflag = true };
 			DirectoryEntry ent=new DirectoryEntry(Conn);
 			LdapUrl Burl=new LdapUrl(_Bpath);
 			string baseDn = Burl.getDN();
@@ -204,6 +215,10 @@ namespace System.DirectoryServices
 		/// <param name="entry">The DirectoryEntry to delete</param>
 		public void Remove(	DirectoryEntry entry )
 		{
+			if (_native != null) {
+				AdsiObject.DeleteChild (_native.Native, entry.SchemaClassName, entry.Name);
+				return;
+			}
 			LdapUrl Burl=new LdapUrl(_Bpath);
 			string eFDN = entry.Name + "," + Burl.getDN();
 			Conn.Delete( eFDN);
@@ -217,6 +232,8 @@ namespace System.DirectoryServices
 		/// <returns>Child entry with the specified name </returns>
 		public DirectoryEntry Find(string name)
 		{
+			if (_native != null)
+				return Find (name, null);
 			DirectoryEntry child=CheckEntry(name);
 			return child;
 		}
@@ -231,6 +248,8 @@ namespace System.DirectoryServices
 		/// <returns>Child entry with the specified name and type</returns>
 		public DirectoryEntry Find(string name, string schemaClassName)
 		{
+			if (_native != null)
+				return new DirectoryEntry (AdsiObject.GetChild (_native.Native, schemaClassName, name));
 			DirectoryEntry child=CheckEntry(name);
 
 			if( child != null)			{

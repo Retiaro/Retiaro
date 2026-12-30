@@ -49,6 +49,7 @@ using System.Runtime.Remoting.Contexts;
 using System.Runtime.Remoting.Channels;
 #endif
 using System.Runtime.Remoting.Messaging;
+using System.Runtime.Versioning;
 using System.Security;
 using System.Security.Permissions;
 using System.Security.Policy;
@@ -127,10 +128,32 @@ namespace System {
 			get { return getSetup (); }
 		}
 
+		// Set in the domains made by CreateDomain
+		const string TargetFrameworkNameData = "TargetFrameworkName";
+
+		static string entry_target_framework_name;
+		static volatile bool entry_target_framework_read;
+
+		static string GetEntryTargetFrameworkName ()
+		{
+			if (!entry_target_framework_read) {
+				Assembly entry = Assembly.GetEntryAssembly ();
+				if (entry == null)
+					return null;
+				entry_target_framework_name = entry.GetCustomAttribute<TargetFrameworkAttribute> ()?.FrameworkName;
+				entry_target_framework_read = true;
+			}
+			return entry_target_framework_name;
+		}
+
 		public AppDomainSetup SetupInformation {
 			get {
-				AppDomainSetup setup = getSetup ();
-				return new AppDomainSetup (setup);
+				AppDomainSetup setup = new AppDomainSetup (getSetup ());
+				if (setup.target_framework_name == null)
+					setup.target_framework_name = GetData (TargetFrameworkNameData) as string;
+				if (setup.target_framework_name == null && IsDefaultAppDomain ())
+					setup.target_framework_name = GetEntryTargetFrameworkName ();
+				return setup;
 			}
 		}
 
@@ -1062,6 +1085,12 @@ namespace System {
 			info.SerializeNonPrimitives ();
 
 			AppDomain ad = (AppDomain) RemotingServices.GetDomainProxy (createDomain (friendlyName, info));
+
+			// A new domain has no entry assembly: it targets the same framework as the current one, unless told otherwise.
+			string framework = info.target_framework_name ?? CurrentDomain.SetupInformation.TargetFrameworkName;
+			if (framework != null)
+				ad.SetData (TargetFrameworkNameData, framework);
+
 #if !DISABLE_SECURITY
 			if (securityInfo == null) {
 				// get default domain's Evidence (unless we're are the default!)

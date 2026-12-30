@@ -327,18 +327,18 @@ namespace System.Security.AccessControl
 			byte[] owner = null, group = null, dacl = null, sacl = null;
 			
 			if (0 != (includeSections & AccessControlSections.Owner)) {
-				securityInfos |= SecurityInfos.Owner;
 				SecurityIdentifier ownerSid = (SecurityIdentifier)GetOwner (typeof (SecurityIdentifier));
 				if (null != ownerSid) {
+					securityInfos |= SecurityInfos.Owner;
 					owner = new byte[ownerSid.BinaryLength];
 					ownerSid.GetBinaryForm (owner, 0);
 				}
 			}
 			
 			if (0 != (includeSections & AccessControlSections.Group)) {
-				securityInfos |= SecurityInfos.Group;
 				SecurityIdentifier groupSid = (SecurityIdentifier)GetGroup (typeof (SecurityIdentifier));
 				if (null != groupSid) {
+					securityInfos |= SecurityInfos.Group;
 					group = new byte[groupSid.BinaryLength];
 					groupSid.GetBinaryForm (group, 0);
 				}

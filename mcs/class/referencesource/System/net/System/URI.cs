@@ -979,7 +979,7 @@ namespace System {
         // On by default in .NET 4.5+ and cannot be disabled by config.
         private static volatile bool s_IriParsing = 
 #if MONO
-            !(Environment.GetEnvironmentVariable ("MONO_URI_IRIPARSING") == "false");
+            !UriParser.ShouldUseLegacyV2Quirks && !(Environment.GetEnvironmentVariable ("MONO_URI_IRIPARSING") == "false");
 #else
             (UriParser.ShouldUseLegacyV2Quirks ? IriParsingElement.EnabledDefaultValue : true);
 #endif
@@ -1035,6 +1035,19 @@ namespace System {
                             SetEscapedDotSlashSettings(section, "https");
                             SetEscapedDotSlashSettings(section, Uri.UriSchemeWs);
                             SetEscapedDotSlashSettings(section, Uri.UriSchemeWss);
+                        }
+#elif CONFIGURATION_DEP
+                        if (UriParser.ShouldUseLegacyV2Quirks) {
+                            s_ConfigInitializing = true;
+                            try {
+                                var section = System.Configuration.ConfigurationManager.GetSection("uri") as System.Configuration.UriSection;
+                                if (section != null) {
+                                    s_IriParsing = section.IriParsing.Enabled;
+                                }
+                            }
+                            catch (System.Configuration.ConfigurationErrorsException) {
+                                // As in .NET Framework, a Uri can be made even if the file is wrong.
+                            }
                         }
 #endif
                         s_ConfigInitialized = true;
@@ -2254,8 +2267,12 @@ namespace System {
                         idx+=2;
                     }
                     else if (m_Syntax.NotAny(UriSyntaxFlags.MailToLikeUri)) {
-                        // There is no Authority component, save the Path index
-                        // 
+                        // By now we know the URI has no Authority, so if the URI must be normalized, initialize it without one.
+                        if (m_iriParsing && (m_Flags & Flags.HasUnicode) != 0 && (m_Flags & Flags.HostUnicodeNormalized) == 0)
+                        {
+                            m_String = m_String.Substring(0, idx);
+                        }
+                        // Since there is no Authority, the path index is just the end of the scheme.
                         m_Flags |= ((Flags)idx | Flags.UnknownHostType);
                         return ParsingError.None;
                     }
@@ -2264,8 +2281,12 @@ namespace System {
                     return ParsingError.BadAuthority;
                 }
                 else if (m_Syntax.NotAny(UriSyntaxFlags.MailToLikeUri)) {
-                    // There is no Authority component, save the Path index
-                    // 
+                    // By now we know the URI has no Authority, so if the URI must be normalized, initialize it without one.
+                    if (m_iriParsing && (m_Flags & Flags.HasUnicode) != 0 && (m_Flags & Flags.HostUnicodeNormalized) == 0)
+                    {
+                        m_String = m_String.Substring(0, idx);
+                    }
+                    // Since there is no Authority, the path index is just the end of the scheme.
                     m_Flags |= ((Flags)idx | Flags.UnknownHostType);
                     return ParsingError.None;
                 }
@@ -2654,6 +2675,18 @@ namespace System {
                     //Microsoft codereview
                     // The helper will return [...] string that is not suited for Dns.Resolve()
                     host = IPv6AddressHelper.ParseCanonicalName(str, idx, ref loopback, ref scopeId);
+                    if (UriParser.ShouldUseLegacyV2Quirks) {
+                        // Eight labels of four digits. IPv6AddressHelper only makes the short form.
+                        byte[] address = System.Net.IPAddress.Parse(host).GetAddressBytes();
+                        var builder = new StringBuilder("[");
+                        for (int i = 0; i < address.Length; i += 2) {
+                            if (i != 0)
+                                builder.Append(':');
+                            builder.Append(address[i].ToString("X2", CultureInfo.InvariantCulture));
+                            builder.Append(address[i + 1].ToString("X2", CultureInfo.InvariantCulture));
+                        }
+                        host = builder.Append(']').ToString();
+                    }
                     break;
 
                 case Flags.IPv4HostType:
@@ -3453,6 +3486,11 @@ namespace System {
                     throw e;
                 }
 
+                if (m_String.Length > ushort.MaxValue){
+                    UriFormatException e = GetException(ParsingError.SizeLimit);
+                    throw e;
+                }
+
                 length = (ushort)m_String.Length;
             }
 
@@ -3570,6 +3608,11 @@ namespace System {
                        throw e;
                    }
 
+                   if (m_String.Length > ushort.MaxValue){
+                       UriFormatException e = GetException(ParsingError.SizeLimit);
+                       throw e;
+                   }
+
                    length = (ushort)m_String.Length;
                }
             }
@@ -3620,6 +3663,11 @@ namespace System {
                     }
                     catch (ArgumentException){
                         UriFormatException e = GetException(ParsingError.BadFormat);
+                        throw e;
+                    }
+
+                    if (m_String.Length > ushort.MaxValue){
+                        UriFormatException e = GetException(ParsingError.SizeLimit);
                         throw e;
                     }
 
@@ -4059,6 +4107,11 @@ namespace System {
                                 }
 
                                 newHost += userInfoString;
+
+                                if (newHost.Length > ushort.MaxValue){
+                                    err = ParsingError.SizeLimit;
+                                    return idx;
+                                }
                             }
                             else{
                                 userInfoString = new string(pString, startInput, start - startInput + 1);
@@ -4162,7 +4215,15 @@ namespace System {
                 if (UncNameHelper.IsValid(pString, start, ref end, StaticNotAny(flags, Flags.ImplicitFile)))
                 {
                     if (end - start <= UncNameHelper.MaximumInternetNameLength)
+                    {
                         flags |= Flags.UncHostType;
+                        if (hasUnicode && iriParsing && hostNotUnicodeNormalized)
+                        {
+                            newHost += new string(pString, start, end - start);
+                            flags |= Flags.HostUnicodeNormalized;
+                            justNormalized = true;
+                        }
+                    }
                 }
             }
 #endif // !PLATFORM_UNIX

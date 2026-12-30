@@ -300,25 +300,36 @@ namespace System.Management
 
         static WmiNetUtilsHelper()
         {
-            RegistryKey netFrameworkSubKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\.NETFramework\");
-            string netFrameworkInstallRoot = (string)netFrameworkSubKey?.GetValue("InstallRoot");
+            // The runtime has its own copy beside its other native libraries. Look there first: the system
+            // may hold another one in the .NET Framework directory, which is not ours to replace.
+            string wminet_utilsPath = Path.GetFullPath(Path.Combine(
+                Path.GetDirectoryName(typeof(object).Assembly.Location), "..", "..",
+                IntPtr.Size == 8 ? "x86_64" : "x86", "wminet_utils.dll"));
+            IntPtr hModule = Interop.Kernel32.LoadLibrary(wminet_utilsPath);
 
-            if (netFrameworkInstallRoot == null)
+            if (hModule == IntPtr.Zero)
             {
-                // In some Windows versions, like Nano Server, the .Net Framework is not installed by default.
-                // It is possible that general failure to access the registry get to this code branch but it is
-                // very unlikely.
-                // Load PNSE delegates. This way it will throw PNSE when methods are used not when type is loaded.
-                LoadPlatformNotSupportedDelegates(SR.PlatformNotSupported_FullFrameworkRequired);
-                return;
+                RegistryKey netFrameworkSubKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\.NETFramework\");
+                string netFrameworkInstallRoot = (string)netFrameworkSubKey?.GetValue("InstallRoot");
+
+                if (netFrameworkInstallRoot == null)
+                {
+                    // In some Windows versions, like Nano Server, the .Net Framework is not installed by default.
+                    // It is possible that general failure to access the registry get to this code branch but it is
+                    // very unlikely.
+                    // Load PNSE delegates. This way it will throw PNSE when methods are used not when type is loaded.
+                    LoadPlatformNotSupportedDelegates(SR.PlatformNotSupported_FullFrameworkRequired);
+                    return;
+                }
+
+                wminet_utilsPath = Path.Combine(
+                    netFrameworkInstallRoot,
+                    CompatSwitches.DotNetVersion, // The same value is hard coded on Environment.Version and quirks for WMI
+                    "wminet_utils.dll");
+
+                hModule = Interop.Kernel32.LoadLibrary(wminet_utilsPath);
             }
 
-            string wminet_utilsPath = Path.Combine(
-                netFrameworkInstallRoot,
-                CompatSwitches.DotNetVersion, // The same value is hard coded on Environment.Version and quirks for WMI
-                "wminet_utils.dll");
-
-            IntPtr hModule =  Interop.Kernel32.LoadLibrary(wminet_utilsPath);
             if (hModule == IntPtr.Zero)
             {
                 // This is unlikely, so having the TypeInitializationException wrapping it is fine.

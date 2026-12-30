@@ -33,12 +33,6 @@ namespace System.Data.SqlClient
 		}
 
 		[MonoTODO("Not implemented in corefx: https://github.com/dotnet/corefx/issues/22474")]
-		public string NetworkLibrary {
-			get => throw new NotImplementedException();
-			set => throw new NotImplementedException();
-		}
-
-		[MonoTODO("Not implemented in corefx: https://github.com/dotnet/corefx/issues/22474")]
 		public PoolBlockingPeriod PoolBlockingPeriod {
 			get => throw new NotImplementedException();
 			set => throw new NotImplementedException();

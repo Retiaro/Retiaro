@@ -61,6 +61,36 @@ namespace MonoTests.System.Runtime.Serialization
 	
 	[TestFixture]
 	public class DataContractSerializerTestBugs {
+		[DataContract (IsReference = true)]
+		public class DeepReference
+		{
+			[DataMember]
+			public DeepNode Next;
+		}
+
+		[DataContract]
+		public class DeepNode
+		{
+			[DataMember]
+			public DeepNode Child;
+			[DataMember]
+			public DeepReference Reference;
+		}
+
+		[Test]
+		public void ReferencesInDeepGraph ()
+		{
+			// Cycles are only looked for below a depth of 512.
+			for (int depth = 508; depth < 535; depth++) {
+				var root = new DeepNode ();
+				var node = root;
+				for (int i = 1; i < depth; i++)
+					node = node.Child = new DeepNode ();
+				node.Reference = new DeepReference { Next = new DeepNode { Reference = new DeepReference () } };
+				new DataContractSerializer (typeof (DeepNode)).WriteObject (Stream.Null, root);
+			}
+		}
+
 
 
 		// Bug #15574

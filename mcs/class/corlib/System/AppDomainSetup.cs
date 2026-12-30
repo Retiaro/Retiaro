@@ -98,6 +98,9 @@ namespace System
 		string manager_type;
 		string [] partial_visible_assemblies;
 
+		// Not known by the runtime: keep it last.
+		internal string target_framework_name;
+
 		public AppDomainSetup ()
 		{
 		}
@@ -128,6 +131,7 @@ namespace System
 			manager_assembly = setup.manager_assembly;
 			manager_type = setup.manager_type;
 			partial_visible_assemblies = setup.partial_visible_assemblies;
+			target_framework_name = setup.target_framework_name;
 		}
 
 		public AppDomainSetup (ActivationArguments activationArguments)
@@ -347,8 +351,10 @@ namespace System
 			}
 		}
 
-		public string TargetFrameworkName =>
-			Assembly.GetEntryAssembly()?.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName;
+		public string TargetFrameworkName {
+			get { return target_framework_name; }
+			set { target_framework_name = value; }
+		}
 
 		public ActivationArguments ActivationArguments {
 			get {

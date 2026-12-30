@@ -734,6 +734,27 @@ namespace MonoTests.System.Diagnostics
 
 		[Test]
 		[NUnit.Framework.Category ("MobileNotWorking")]
+		public void OutputCutInsideCharacter ()
+		{
+			if (!RunningOnUnix)
+				Assert.Ignore ("sh not available on Windows");
+
+			var stdout = new StringBuilder ();
+			var psi = new ProcessStartInfo ("/bin/sh", "-c \"printf 'ab\\\\n'; sleep 0.3; printf '\\\\303'; sleep 0.3; printf '\\\\251\\\\n'\"");
+			psi.UseShellExecute = false;
+			psi.RedirectStandardOutput = true;
+			psi.StandardOutputEncoding = Encoding.UTF8;
+			using (var p = new Process { StartInfo = psi }) {
+				p.OutputDataReceived += (s, e) => { if (e.Data != null) stdout.Append (e.Data + "|"); };
+				p.Start ();
+				p.BeginOutputReadLine ();
+				p.WaitForExit ();
+			}
+			Assert.AreEqual ("ab|\u00e9|", stdout.ToString ());
+		}
+
+		[Test]
+		[NUnit.Framework.Category ("MobileNotWorking")]
 		public void TestEnvironmentVariablesClearedDoNotInherit ()
 		{
 			if (!RunningOnUnix)

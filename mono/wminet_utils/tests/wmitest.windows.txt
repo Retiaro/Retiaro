@@ -1,0 +1,62 @@
+32 bits
+query: 1
+query property: 4
+bad query: ManagementException InvalidClass
+bad namespace: ManagementException InvalidNamespace
+missing property: ManagementException NotFound
+scope options: True
+scope clone: True
+class properties: True UInt32 True
+property origin: Win32_Process
+property qualifiers: key
+class qualifiers: dynamic,provider
+class qualifier flags: True True True False True
+class methods: Create,Terminate
+method origin: Win32_Process
+method qualifiers: True
+method parameters: CommandLine,CurrentDirectory,ProcessStartupInformation
+missing method: ManagementException MethodNotImplemented
+derivation: CIM_Process,CIM_LogicalElement,CIM_ManagedSystemElement
+subclasses: Win32_Process
+instances: 1
+object clone: Win32_Process
+compare same: True
+compare other: False
+text: True
+collection twice: 1 1
+invoke: 0
+spawn instance: x Win32_Process
+spawn class: Dt_Process Win32_Process
+async query: True 1 NoError
+async many objects: True True True
+async bad query: True InvalidClass
+event start stop: True
+event arrived: True __InstanceCreationEvent Win32_Process
+event wait timeout: ManagementException Timedout
+event bad query: ManagementException InvalidClass
+error information: InvalidClass __ExtendedStatus ExecQuery select * from Dt_Missing
+error message: NotFound True
+local credentials: ManagementException LocalCredentials
+bad authority: ManagementException InvalidParameter
+privileges: 1 0
+privileges while impersonating: 1 True
+related objects: Win32_DiskPartition
+relationships: Win32_LogicalDiskToPartition
+related classes: True
+create process: 0 True
+async invoke: True 0 NoError
+async cancel: True True
+single-threaded apartment: 1 7
+many threads: 80
+finalizers: ok
+security descriptor: 0
+namespaces: True
+edit class: Id,Text Id
+edit qualifiers: Description=a 0
+edit methods: 1 0
+put class: 2
+put instance: Dt_Saved.Id=7
+read instance: seven
+delete instance: 0
+delete class: ManagementException NotFound
+end

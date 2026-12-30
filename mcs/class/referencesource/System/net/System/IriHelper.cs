@@ -91,8 +91,10 @@ namespace System
             {
                 return (component == (UriComponents)0) ? Uri.IsGenDelim(ch) : false;
             }
-            else
+            else if (UriParser.DontEnableStrictRFC3986ReservedCharacterSets)
             {
+                // Since we aren't enabling strict RFC 3986 reserved sets, we stick with the old behavior
+                // (for app-compat) which was a broken mix of RFCs 2396 and 3986.
                 switch (component)
                 {
                     // Reserved chars according to rfc 3987
@@ -120,6 +122,10 @@ namespace System
                         break;
                 }
                 return false;
+            }
+            else
+            {
+                return (UriHelper.RFC3986ReservedMarks.IndexOf(ch) >= 0);
             }
         }
         
@@ -282,7 +288,7 @@ namespace System
                     {
                         if (CheckIriUnicodeRange(ch, component == UriComponents.Query))
                         {
-                            if (!Uri.IsBidiControlCharacter(ch))
+                            if (!Uri.IsBidiControlCharacter(ch) || !UriParser.DontKeepUnicodeBidiFormattingCharacters)
                             {
                                 // copy it
                                 Debug.Assert(dest.Length > destOffset, "Buffer overrun detected");

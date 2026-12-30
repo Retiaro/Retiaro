@@ -47,6 +47,7 @@ AC_DEFUN([AC_MONO_OUTPUT], [
 		mono/benchmark/Makefile
 		mono/mini/Makefile
 		mono/profiler/Makefile
+		mono/wminet_utils/Makefile
 		mono/eglib/Makefile
 		mono/eglib/eglib-config.h
 		mono/eglib/test/Makefile

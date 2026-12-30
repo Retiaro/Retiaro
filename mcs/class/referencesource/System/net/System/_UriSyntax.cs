@@ -124,6 +124,21 @@ namespace System {
         }
 
 
+        internal static bool DontEnableStrictRFC3986ReservedCharacterSets
+        {
+            get {
+                return LocalAppContextSwitches.DontEnableStrictRFC3986ReservedCharacterSets;
+            }
+        }
+
+        internal static bool DontKeepUnicodeBidiFormattingCharacters
+        {
+            get
+            {
+                return LocalAppContextSwitches.DontKeepUnicodeBidiFormattingCharacters;
+            }
+        }
+
         static UriParser() {
 
             m_Table = new Dictionary<String, UriParser>(c_InitialTableSize);

@@ -28,6 +28,18 @@ namespace MonoTests.System.Net
 	[TestFixture]
 	public class WebHeaderCollectionTest
 	{
+		[Test]
+		public void GetValues_SetCookieExpires ()
+		{
+			var headers = new WebHeaderCollection ();
+			headers.Add ("Set-Cookie", "a=1; expires=Wed, 09 Jun 2027 10:18:14 GMT; path=/, b=2");
+			Assert.AreEqual (new [] { "a=1; expires=Wed, 09 Jun 2027 10:18:14 GMT; path=/", "b=2" }, headers.GetValues ("Set-Cookie"), "#1");
+
+			headers = new WebHeaderCollection ();
+			headers.Add ("Via", "1.0 a, 1.1 b");
+			Assert.AreEqual (new [] { "1.0 a", "1.1 b" }, headers.GetValues ("Via"), "#2");
+		}
+
 		WebHeaderCollection col;
 
 		[SetUp]

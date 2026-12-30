@@ -320,10 +320,14 @@ namespace System.Security.AccessControl
 			WriteLock ();
 			try {
 				AccessControlSectionsModified |= includeSections;
-				if (0 != (includeSections & AccessControlSections.Audit))
+				if (0 != (includeSections & AccessControlSections.Audit)) {
+					descriptor.SetSystemAclProtection (0 != (sourceDescriptor.ControlFlags & ControlFlags.SystemAclProtected), true);
 					descriptor.SystemAcl = sourceDescriptor.SystemAcl;
-				if (0 != (includeSections & AccessControlSections.Access))
+				}
+				if (0 != (includeSections & AccessControlSections.Access)) {
+					descriptor.SetDiscretionaryAclProtection (0 != (sourceDescriptor.ControlFlags & ControlFlags.DiscretionaryAclProtected), true);
 					descriptor.DiscretionaryAcl = sourceDescriptor.DiscretionaryAcl;
+				}
 				if (0 != (includeSections & AccessControlSections.Owner))
 					descriptor.Owner = sourceDescriptor.Owner;
 				if (0 != (includeSections & AccessControlSections.Group))

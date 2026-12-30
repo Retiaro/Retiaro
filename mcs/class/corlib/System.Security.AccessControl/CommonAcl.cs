@@ -139,6 +139,7 @@ namespace System.Security.AccessControl
 		internal void CanonicalizeAndClearAefa ()
 		{
 			RemoveAces<GenericAce> (IsAceMeaningless);
+			ClearMeaninglessFlags ();
 
 			is_canonical = TestCanonicity ();
 			
@@ -150,6 +151,19 @@ namespace System.Security.AccessControl
 			IsAefa = false;
 		}
 		
+		// An object that is not a container has no children, and NoPropagateInherit says
+		// nothing about an ACE that is not inherited by children
+		void ClearMeaninglessFlags ()
+		{
+			for (int i = 0; i < Count; i ++) {
+				GenericAce ace = raw_acl [i];
+				if (!IsContainer)
+					ace.AceFlags &= ~AceFlags.InheritanceFlags;
+				else if (0 == (ace.AceFlags & (AceFlags.ContainerInherit|AceFlags.ObjectInherit)))
+					ace.AceFlags &= ~AceFlags.NoPropagateInherit;
+			}
+		}
+
 		internal virtual bool IsAceMeaningless (GenericAce ace)
 		{
 			AceFlags flags = ace.AceFlags;

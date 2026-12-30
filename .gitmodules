@@ -19,7 +19,7 @@
 	url = https://github.com/mono/ikdasm.git
 [submodule "external/reference-assemblies"]
 	path = external/binary-reference-assemblies
-	url = ../reference-assemblies.git
+	url = https://github.com/wine-mono/reference-assemblies.git
 [submodule "external/nunit-lite"]
 	path = external/nunit-lite
 	url = https://gitlab.winehq.org/mono/NUnitLite.git
@@ -34,9 +34,6 @@
 	path = external/boringssl
 	url = https://gitlab.winehq.org/mono/boringssl.git
 	branch = mono
-[submodule "external/corefx"]
-	path = external/corefx
-	url = https://gitlab.winehq.org/mono/corefx.git
 [submodule "external/bockbuild"]
 	path = external/bockbuild
 	url = https://github.com/mono/bockbuild.git

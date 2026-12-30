@@ -130,6 +130,8 @@ namespace System.DirectoryServices
 		{
 //			String tstr=new String(propertyName.ToCharArray());
 //			return IContains(tstr.ToLower());
+			if (_parent != null && _parent.IsNative)
+				return IContains (propertyName.ToLower ()) || (!_parent.Nflag && AdsiObject.GetAttribute (_parent.Native, propertyName) != null);
 			return IContains(propertyName.ToLower());
 		}
 
@@ -165,7 +167,7 @@ namespace System.DirectoryServices
 		{
 			get 
 			{
-				if(Contains(propertyName))
+				if(IContains(propertyName.ToLower()))
 				{
 //					String tstr=new String(propertyName.ToCharArray());
 //					return (PropertyValueCollection)m_oValues[tstr.ToLower()];
@@ -176,6 +178,8 @@ namespace System.DirectoryServices
 					PropertyValueCollection _pValColl=new PropertyValueCollection(_parent);
 //					String tstr=new String(propertyName.ToCharArray());
 //					Add((string)tstr.ToLower(), (PropertyValueCollection)_pValColl);
+					if (_parent != null && _parent.IsNative && !_parent.Nflag)
+						_parent.LoadNativeProperty (propertyName, _pValColl);
 					Add((string)propertyName.ToLower(), (PropertyValueCollection)_pValColl);
 					return _pValColl;					
 				}

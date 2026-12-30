@@ -604,6 +604,8 @@ namespace Mono.Xml
 			Expect ('-');
 			Expect ('-');
 			while (true) {
+				if (Peek () < 0)
+					throw UnexpectedEndError ();
 				if (Read () != '-')
 					continue;
 				if (Read () != '-')

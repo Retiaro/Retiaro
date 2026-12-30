@@ -253,7 +253,10 @@ ReferenceSources/AutoWebProxyScriptEngine.cs
 ReferenceSources/AssertWrapper.cs
 ReferenceSources/EnvironmentHelpers.cs
 ReferenceSources/HttpApi.cs
-ReferenceSources/LocalAppContextSwitches.cs
+../referencesource/System/InternalApis/Clr/inc/AppContextDefaultValues.cs
+../referencesource/System/InternalApis/Clr/inc/LocalAppContext.cs
+../referencesource/System/sys/AppContextDefaultValues.Defaults.cs
+../referencesource/System/sys/LocalAppContextSwitches.cs
 ReferenceSources/HttpSysSettings.cs
 ReferenceSources/Logging.cs
 ReferenceSources/NativeMethods.cs
