@@ -1078,7 +1078,9 @@ namespace System.ServiceModel
                 }
 
                 // log telemetry data for the current WCF service.
+#if !MONO
                 TelemetryTraceLogging.LogSeriveKPIData(this.Description);
+#endif
             }
             base.OnOpened();
 

@@ -9,7 +9,9 @@ namespace System.ServiceModel.Diagnostics
     using System.ServiceModel;
     using System.ServiceModel.Activation;
     using System.ServiceModel.Administration;
+#if !MONO
     using System.Diagnostics.PerformanceData;
+#endif
 
     abstract class ServicePerformanceCountersBase : PerformanceCountersBase
     {

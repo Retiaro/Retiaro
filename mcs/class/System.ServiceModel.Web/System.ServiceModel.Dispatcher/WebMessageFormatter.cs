@@ -382,13 +382,6 @@ namespace System.ServiceModel.Dispatcher
 					throw new ArgumentNullException ("parameters");
 				CheckMessageVersion (message.Version);
 
-#if !MOBILE
-				if (OperationContext.Current != null) {
-					// Set response in the context
-					OperationContext.Current.IncomingMessage = message;
-				}
-#endif
-
 				if (message.IsEmpty)
 					return null; // empty message, could be returned by HttpReplyChannel.
 
@@ -541,7 +534,7 @@ namespace System.ServiceModel.Dispatcher
 
 				var contentFormat = ToContentFormat (msgfmt, result);
 				string mediaType = GetMediaTypeString (contentFormat);
-				Message ret = contentFormat == WebContentFormat.Raw ? new RawMessage ((Stream) result) : Message.CreateMessage (MessageVersion.None, null, new WrappedBodyWriter (result, serializer, name, ns, contentFormat));
+				Message ret = contentFormat == WebContentFormat.Raw ? new RawMessage ((Stream) result) : Message.CreateMessage (MessageVersion.None, (string) null, new WrappedBodyWriter (result, serializer, name, ns, contentFormat));
 
 				// Message properties
 

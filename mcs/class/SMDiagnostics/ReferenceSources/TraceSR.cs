@@ -2,6 +2,7 @@ using System.Globalization;
 
 static partial class TraceSR
 {
+	public const string ActivityBoundary = "ActivityBoundary";
 	public const string ThrowingException = "throwing exception.";
 	public const string StringNullOrEmpty = "Argument string is null or empty.";
 	public const string GenericCallbackException = "Callback exception has occured.";

@@ -60,22 +60,22 @@ namespace System.ServiceModel.Discovery
 		}
 
 		// might be different value
-		protected internal override TimeSpan DefaultOpenTimeout {
+		protected override TimeSpan DefaultOpenTimeout {
 			get { return client.Endpoint.Binding.OpenTimeout; }
 		}
 
 		// might be different value
-		protected internal override TimeSpan DefaultCloseTimeout {
+		protected override TimeSpan DefaultCloseTimeout {
 			get { return client.Endpoint.Binding.CloseTimeout; }
 		}
 
-		protected internal override void Attach (ServiceHostBase host)
+		protected override void Attach (ServiceHostBase host)
 		{
 			base.Attach (host);
 			this.host = host;
 		}
 
-		protected internal override void Detach (ServiceHostBase host)
+		protected override void Detach (ServiceHostBase host)
 		{
 			base.Detach (host);
 			this.host = null;

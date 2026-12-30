@@ -205,6 +205,7 @@ System.ServiceModel/TransactionProtocolTest.cs
 System.ServiceModel/UriSchemeKeyedCollectionTest.cs
 System.ServiceModel/WSFederationHttpBindingTest.cs
 System.ServiceModel/WSHttpBindingTest.cs
+System.ServiceModel/WindowsSecurityTest.cs
 MetadataTests/BindingTestAssertions.cs
 MetadataTests/MiscImportTests.cs
 MetadataTests/ImportTests.cs

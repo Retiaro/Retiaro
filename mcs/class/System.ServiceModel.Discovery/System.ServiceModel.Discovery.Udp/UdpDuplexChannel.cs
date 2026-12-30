@@ -30,6 +30,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.ServiceModel;
+using System.ServiceModel.Diagnostics;
 using System.ServiceModel.Channels;
 using System.ServiceModel.Discovery;
 using System.Threading;
@@ -120,7 +121,8 @@ namespace System.ServiceModel.Discovery.Udp
 
 		void SendCore (UdpClient cli, Message message, TimeSpan timeout)
 		{
-			Logger.LogMessage (MessageLogSourceKind.TransportSend, ref message, int.MaxValue);
+			if (MessageLogger.LogMessagesAtTransportLevel)
+				MessageLogger.LogMessage (ref message, MessageLoggingSource.TransportSend);
 
 			var ms = new MemoryStream ();
 			message_encoder.WriteMessage (message, ms);
@@ -198,7 +200,8 @@ namespace System.ServiceModel.Discovery.Udp
 			msg.Properties.Add ("Encoder", message_encoder);
 			msg.Properties.Add (RemoteEndpointMessageProperty.Name, new RemoteEndpointMessageProperty (ip.Address.ToString (), ip.Port));
 
-			Logger.LogMessage (MessageLogSourceKind.TransportReceive, ref msg, binding_element.MaxReceivedMessageSize);
+			if (MessageLogger.LogMessagesAtTransportLevel)
+				MessageLogger.LogMessage (ref msg, MessageLoggingSource.TransportReceive);
 
 			return true;
 		}

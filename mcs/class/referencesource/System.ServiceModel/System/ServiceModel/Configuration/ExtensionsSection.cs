@@ -89,7 +89,9 @@ namespace System.ServiceModel.Configuration
 
             if (OSEnvironmentHelper.IsApplicationTargeting45)
             {
+#if !MONO // The assembly System.ServiceModel.Channels is not provided.
                 this.BindingElementExtensions.Add(new ExtensionElement(ConfigurationStrings.UdpTransportSectionName, ConfigurationStrings.UdpTransportElementType));
+#endif
             }
         }
 
@@ -116,7 +118,9 @@ namespace System.ServiceModel.Configuration
 
             if (OSEnvironmentHelper.IsApplicationTargeting45)
             {
+#if !MONO // The assembly System.ServiceModel.Channels is not provided.
                 this.BindingExtensions.Add(new ExtensionElement(ConfigurationStrings.UdpBindingCollectionElementName, ConfigurationStrings.UdpBindingCollectionElementType));
+#endif
                 this.BindingExtensions.Add(new ExtensionElement(ConfigurationStrings.NetHttpBindingCollectionElementName, typeof(NetHttpBindingCollectionElement).AssemblyQualifiedName));
                 this.BindingExtensions.Add(new ExtensionElement(ConfigurationStrings.NetHttpsBindingCollectionElementName, typeof(NetHttpsBindingCollectionElement).AssemblyQualifiedName));
                 this.BindingExtensions.Add(new ExtensionElement(ConfigurationStrings.BasicHttpsBindingCollectionElementName, typeof(BasicHttpsBindingCollectionElement).AssemblyQualifiedName));

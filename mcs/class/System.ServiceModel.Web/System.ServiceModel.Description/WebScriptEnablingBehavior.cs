@@ -118,7 +118,8 @@ namespace System.ServiceModel.Description
 			dop.SerializeReply = false;
 			dop.Invoker = new DummyInvoker (instance);
 			dr.UnhandledDispatchOperation = dop;
-			dr.InstanceContextProvider = new SingletonInstanceContextProvider (new InstanceContext (cdOrg.Host, instance));
+			dr.SingletonInstanceContext = new InstanceContext (cdOrg.Host, instance);
+			dr.InstanceContextProvider = new SingletonInstanceContextProvider (dr);
 
 			var host = ed.ChannelDispatcher.Host;
 			host.ChannelDispatchers.Add (cd);

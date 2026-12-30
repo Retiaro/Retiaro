@@ -12,6 +12,344 @@ namespace System.ServiceModel.Channels
 
     delegate void OverlappedIOCompleteCallback(bool haveResult, int error, int bytesRead);
 
+#if MONO
+    // The original version replaces the buffer in the handle that the CLR hides in front of a packed Overlapped, and waits
+    // with completion ports or with registered waits. Here, the structure is allocated by this class, a handle pins the
+    // buffer, and the system waits for the event, so that a pending operation does not occupy a thread of the pool.
+    unsafe class OverlappedContext
+    {
+        const uint WT_EXECUTEONLYONCE = 8;
+
+        // One object for each async I/O: the signal of an operation that was cancelled must not complete the next one.
+        sealed class AsyncOperation
+        {
+            public readonly OverlappedContext Owner;
+            public readonly OverlappedIOCompleteCallback Callback;
+
+            public AsyncOperation(OverlappedContext owner, OverlappedIOCompleteCallback callback)
+            {
+                this.Owner = owner;
+                this.Callback = callback;
+            }
+        }
+
+        delegate void NativeWaitCallback(IntPtr context, [MarshalAs(UnmanagedType.U1)] bool timedOut);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool RegisterWaitForSingleObject(out IntPtr waitHandle, SafeHandle handle, NativeWaitCallback callback, IntPtr context, uint milliseconds, uint flags);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool UnregisterWaitEx(IntPtr waitHandle, IntPtr completionEvent);
+
+        static readonly byte[] dummyBuffer = new byte[0];
+        static readonly NativeWaitCallback nativeCallback = NativeCallback;
+        static readonly WaitCallback completeCallback = Fx.ThunkCallback(new WaitCallback(CompleteCallback));
+        static readonly WaitOrTimerCallback cleanupCallback = Fx.ThunkCallback(new WaitOrTimerCallback(CleanupCallback));
+
+        readonly object[] bufferHolder = new object[] { dummyBuffer };
+        byte* bufferPtr;
+        GCHandle pinnedBuffer;
+        NativeOverlapped* nativeOverlapped;
+        AsyncOperation pendingOperation;  // Null when no async I/O is pending.
+        GCHandle pendingHandle;           // Keeps the operation and this object alive while an async I/O is pending.
+        IntPtr waitHandle;
+        bool deferredFree;
+        bool syncOperationPending;
+        ManualResetEvent completionEvent;
+
+        [PermissionSet(SecurityAction.Demand, Unrestricted = true), SecuritySafeCritical]
+        public OverlappedContext()
+        {
+            this.nativeOverlapped = (NativeOverlapped*)Marshal.AllocHGlobal(sizeof(NativeOverlapped));
+            *this.nativeOverlapped = default(NativeOverlapped);
+        }
+
+        [PermissionSet(SecurityAction.Demand, Unrestricted = true), SecuritySafeCritical]
+        ~OverlappedContext()
+        {
+            // While a sync operation is pending, the system can still write in the structure and in the buffer: leak them.
+            if (this.nativeOverlapped != null && !this.syncOperationPending)
+            {
+                Marshal.FreeHGlobal((IntPtr)this.nativeOverlapped);
+                this.nativeOverlapped = null;
+            }
+        }
+
+        // None of the OverlappedContext methods are threadsafe.
+        // Free or FreeOrDefer can only be called once.  FreeIfDeferred can be called any number of times, as long as it's only
+        // called once after FreeOrDefer.
+        [PermissionSet(SecurityAction.Demand, Unrestricted = true), SecuritySafeCritical]
+        public void Free()
+        {
+            if (this.pendingOperation != null)
+            {
+                throw Fx.AssertAndThrow("OverlappedContext.Free called while async operation is pending.");
+            }
+            if (this.syncOperationPending)
+            {
+                throw Fx.AssertAndThrow("OverlappedContext.Free called while sync operation is pending.");
+            }
+            if (this.nativeOverlapped == null)
+            {
+                throw Fx.AssertAndThrow("OverlappedContext.Free called multiple times.");
+            }
+
+            Marshal.FreeHGlobal((IntPtr)this.nativeOverlapped);
+            this.nativeOverlapped = null;
+
+            if (this.completionEvent != null)
+            {
+                this.completionEvent.Close();
+            }
+
+            GC.SuppressFinalize(this);
+        }
+
+        public bool FreeOrDefer()
+        {
+            if (this.pendingOperation != null || this.syncOperationPending)
+            {
+                this.deferredFree = true;
+                return false;
+            }
+
+            Free();
+            return true;
+        }
+
+        public bool FreeIfDeferred()
+        {
+            if (this.deferredFree)
+            {
+                return FreeOrDefer();
+            }
+
+            return false;
+        }
+
+        // The operations never use a completion port: the callback always has to ask for the result.
+        [PermissionSet(SecurityAction.Demand, Unrestricted = true), SecuritySafeCritical]
+        public void StartAsyncOperation(byte[] buffer, OverlappedIOCompleteCallback callback, bool bound)
+        {
+            if (callback == null)
+            {
+                throw Fx.AssertAndThrow("StartAsyncOperation called with null callback.");
+            }
+            if (this.pendingOperation != null)
+            {
+                throw Fx.AssertAndThrow("StartAsyncOperation called while another is in progress.");
+            }
+            if (this.syncOperationPending)
+            {
+                throw Fx.AssertAndThrow("StartAsyncOperation called while a sync operation was already pending.");
+            }
+            if (this.nativeOverlapped == null)
+            {
+                throw Fx.AssertAndThrow("StartAsyncOperation called on freed OverlappedContext.");
+            }
+
+            SetEvent();
+            this.completionEvent.Reset();
+
+            // The wait is registered before the I/O is posted.
+            AsyncOperation operation = new AsyncOperation(this, callback);
+            this.pendingHandle = GCHandle.Alloc(operation);
+            if (!RegisterWaitForSingleObject(out this.waitHandle, this.completionEvent.SafeWaitHandle, nativeCallback,
+                GCHandle.ToIntPtr(this.pendingHandle), uint.MaxValue, WT_EXECUTEONLYONCE))
+            {
+                int error = Marshal.GetLastWin32Error();
+                this.pendingHandle.Free();
+                throw DiagnosticUtility.ExceptionUtility.ThrowHelperError(new System.ComponentModel.Win32Exception(error));
+            }
+
+            this.pendingOperation = operation;
+            if (buffer != null)
+            {
+                Pin(buffer, ref this.bufferHolder[0]);
+            }
+        }
+
+        [PermissionSet(SecurityAction.Demand, Unrestricted = true), SecuritySafeCritical]
+        public void CancelAsyncOperation()
+        {
+            if (Interlocked.Exchange(ref this.pendingOperation, null) == null)
+            {
+                return;
+            }
+
+            // Returns once the native callback cannot run any more.
+            UnregisterWaitEx(this.waitHandle, new IntPtr(-1));
+            this.waitHandle = IntPtr.Zero;
+            this.pendingHandle.Free();
+            Unpin(ref this.bufferHolder[0]);
+        }
+
+        // The only holder allowed is Holder[0].  It can be passed in as a ref to prevent repeated expensive array lookups.
+        [PermissionSet(SecurityAction.Demand, Unrestricted = true), SecuritySafeCritical]
+        public void StartSyncOperation(byte[] buffer, ref object holder)
+        {
+            if (this.syncOperationPending)
+            {
+                throw Fx.AssertAndThrow("StartSyncOperation called while an operation was already pending.");
+            }
+            if (this.pendingOperation != null)
+            {
+                throw Fx.AssertAndThrow("StartSyncOperation called while an async operation was already pending.");
+            }
+            if (this.nativeOverlapped == null)
+            {
+                throw Fx.AssertAndThrow("StartSyncOperation called on freed OverlappedContext.");
+            }
+
+            SetEvent();
+            this.syncOperationPending = true;
+            if (buffer != null)
+            {
+                Pin(buffer, ref holder);
+            }
+        }
+
+        // If this returns false, the OverlappedContext is no longer usable.  It shouldn't be freed or anything.
+        [PermissionSet(SecurityAction.Demand, Unrestricted = true), SecuritySafeCritical]
+        public bool WaitForSyncOperation(TimeSpan timeout)
+        {
+            return WaitForSyncOperation(timeout, ref this.bufferHolder[0]);
+        }
+
+        // The only holder allowed is Holder[0].  It can be passed in as a ref to prevent repeated expensive array lookups.
+        [SecurityCritical]
+        public bool WaitForSyncOperation(TimeSpan timeout, ref object holder)
+        {
+            if (!this.syncOperationPending)
+            {
+                throw Fx.AssertAndThrow("WaitForSyncOperation called while no operation was pending.");
+            }
+
+            if (!UnsafeNativeMethods.HasOverlappedIoCompleted(this.nativeOverlapped))
+            {
+                if (!TimeoutHelper.WaitOne(this.completionEvent, timeout))
+                {
+                    // We can't free ourselves until the operation is done.  The only way to do that is register a callback.
+                    // This will root the object.  No longer any need for the finalizer.  This instance is unusable after this.
+                    GC.SuppressFinalize(this);
+                    ThreadPool.UnsafeRegisterWaitForSingleObject(this.completionEvent, cleanupCallback, this, Timeout.Infinite, true);
+                    return false;
+                }
+            }
+
+            CancelSyncOperation(ref holder);
+            return true;
+        }
+
+        // The only holder allowed is Holder[0].  It can be passed in as a ref to prevent repeated expensive array lookups.
+        [PermissionSet(SecurityAction.Demand, Unrestricted = true), SecuritySafeCritical]
+        public void CancelSyncOperation(ref object holder)
+        {
+            Unpin(ref holder);
+            this.syncOperationPending = false;
+        }
+
+        // This should ONLY be used to make a 'ref object' parameter to the zeroth element, to prevent repeated expensive array lookups.
+        public object[] Holder
+        {
+            get
+            {
+                return this.bufferHolder;
+            }
+        }
+
+        public byte* BufferPtr
+        {
+            [PermissionSet(SecurityAction.Demand, Unrestricted = true), SecuritySafeCritical]
+            get
+            {
+                if (this.bufferPtr == null)
+                {
+                    throw Fx.AssertAndThrow("Pointer requested while no operation pending or no buffer provided.");
+                }
+                return this.bufferPtr;
+            }
+        }
+
+        public NativeOverlapped* NativeOverlapped
+        {
+            [PermissionSet(SecurityAction.Demand, Unrestricted = true), SecuritySafeCritical]
+            get
+            {
+                if (this.nativeOverlapped == null)
+                {
+                    throw Fx.AssertAndThrow("NativeOverlapped pointer requested after it was freed.");
+                }
+                return this.nativeOverlapped;
+            }
+        }
+
+        void Pin(byte[] buffer, ref object holder)
+        {
+            Fx.Assert(object.ReferenceEquals(holder, dummyBuffer), "Buffer holder corrupted.");
+            this.pinnedBuffer = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+            this.bufferPtr = (byte*)Marshal.UnsafeAddrOfPinnedArrayElement(buffer, 0);
+            holder = buffer;
+        }
+
+        void Unpin(ref object holder)
+        {
+            this.bufferPtr = null;
+            holder = dummyBuffer;
+            if (this.pinnedBuffer.IsAllocated)
+            {
+                this.pinnedBuffer.Free();
+            }
+        }
+
+        void SetEvent()
+        {
+            if (this.completionEvent == null)
+            {
+                this.completionEvent = new ManualResetEvent(false);
+                // The lowest bit keeps the result out of a completion port.
+                this.nativeOverlapped->EventHandle = (IntPtr)(1 | (long)this.completionEvent.SafeWaitHandle.DangerousGetHandle());
+            }
+        }
+
+        // Runs on a thread of the system.
+        static void NativeCallback(IntPtr context, bool timedOut)
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(completeCallback, GCHandle.FromIntPtr(context).Target);
+        }
+
+        [PermissionSet(SecurityAction.Demand, Unrestricted = true), SecuritySafeCritical]
+        static void CompleteCallback(object state)
+        {
+            AsyncOperation operation = (AsyncOperation)state;
+            OverlappedContext pThis = operation.Owner;
+            if (Interlocked.CompareExchange(ref pThis.pendingOperation, null, operation) != operation)
+            {
+                // Cancelled in the meantime.
+                return;
+            }
+
+            UnregisterWaitEx(pThis.waitHandle, new IntPtr(-1));
+            pThis.waitHandle = IntPtr.Zero;
+            pThis.pendingHandle.Free();
+            pThis.Unpin(ref pThis.bufferHolder[0]);
+
+            operation.Callback(false, 0, 0);
+        }
+
+        [PermissionSet(SecurityAction.Demand, Unrestricted = true), SecuritySafeCritical]
+        static void CleanupCallback(object state, bool timedOut)
+        {
+            OverlappedContext pThis = (OverlappedContext)state;
+            pThis.Unpin(ref pThis.bufferHolder[0]);
+            pThis.completionEvent.Close();
+            Marshal.FreeHGlobal((IntPtr)pThis.nativeOverlapped);
+            pThis.nativeOverlapped = null;
+        }
+    }
+#else
     unsafe class OverlappedContext
     {
         const int HandleOffsetFromOverlapped32 = -4;
@@ -526,4 +864,5 @@ namespace System.ServiceModel.Channels
             }
         }
     }
+#endif
 }

@@ -401,7 +401,7 @@ namespace System.ServiceModel.Security
                 }
                 FaultException faultException = FaultException.CreateFault(fault, action);
 
-                 throw FxTrace.Exception.AsError(faultException);
+                 throw System.ServiceModel.FxTrace.Exception.AsError(faultException);
             }
 
             return WSTrustResponseSerializer.ReadXml(response.GetReaderAtBodyContents(), WSTrustSerializationContext);

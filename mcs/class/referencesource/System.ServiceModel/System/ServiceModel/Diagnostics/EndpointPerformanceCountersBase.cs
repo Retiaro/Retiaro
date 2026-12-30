@@ -8,7 +8,9 @@ namespace System.ServiceModel.Diagnostics
     using System.Runtime;
     using System.ServiceModel;
     using System.ServiceModel.Administration;
+#if !MONO
     using System.Diagnostics.PerformanceData;
+#endif
 
     abstract class EndpointPerformanceCountersBase : PerformanceCountersBase
     {

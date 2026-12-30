@@ -37,7 +37,9 @@ namespace System.ServiceModel.Configuration
             this.Add(new WsdlImporterElement(typeof(MessageEncodingBindingElementImporter)));
             this.Add(new WsdlImporterElement(typeof(TransportBindingElementImporter)));
             this.Add(new WsdlImporterElement(typeof(StandardBindingImporter)));
+#if !MONO // The assembly System.ServiceModel.Channels is not provided.
             this.Add(new WsdlImporterElement(ConfigurationStrings.UdpTransportImporterType));
+#endif
         }
     }
 }

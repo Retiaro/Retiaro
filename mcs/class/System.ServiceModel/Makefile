@@ -2,12 +2,14 @@ thisdir = class/System.ServiceModel
 SUBDIRS = 
 include ../../build/rules.make
 
+ifneq ($(PROFILE), net_4_x)
 RESOURCE_FILES = \
 	resources/WS-Addressing.schema	\
 	resources/ws-addr.xsd
 
 RESX_RESOURCE_STRING = \
 	../../../external/corefx/src/System.ServiceModel.Syndication/src/Resources/Strings.resx
+endif
 
 LIBRARY = System.ServiceModel.dll
 
@@ -20,6 +22,11 @@ LIB_MCS_FLAGS = \
 
 ifdef XAMMAC_4_5
 LIB_REFS += System.ServiceModel.Internals
+endif
+
+ifeq ($(PROFILE), net_4_x)
+LIB_REFS += System.ServiceModel.Internals SMDiagnostics System.EnterpriseServices System.Xaml System.Runtime.DurableInstancing System.ServiceProcess System.Net.Http System.Xml.Linq System.DirectoryServices
+LIB_MCS_FLAGS += /nowarn:649,612,672,1591
 endif
 
 ifneq (2.1, $(FRAMEWORK_VERSION))

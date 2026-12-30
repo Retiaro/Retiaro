@@ -40,7 +40,9 @@ namespace System.ServiceModel.Configuration
             this.Add(new PolicyImporterElement(typeof(OneWayBindingElementImporter)));
             this.Add(new PolicyImporterElement(typeof(MessageEncodingBindingElementImporter)));
             this.Add(new PolicyImporterElement(typeof(TransportBindingElementImporter)));
+#if !MONO // The assembly System.ServiceModel.Channels is not provided.
             this.Add(new PolicyImporterElement(ConfigurationStrings.UdpTransportImporterType));
+#endif
         }
     }
 }

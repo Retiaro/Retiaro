@@ -5,7 +5,9 @@ namespace System.ServiceModel.Diagnostics
 {
     using System.Collections.Generic;
     using System.Diagnostics;
+#if !MONO
     using System.Diagnostics.PerformanceData;
+#endif
     using System.Globalization;
     using System.Runtime;
     using System.Threading;
@@ -113,6 +115,7 @@ namespace System.ServiceModel.Diagnostics
         {
         }
 
+#if !MONO
         // A CounterSetInstance is not disposed immediately when a service, endpoint or operation perf counter is disposed. Because messages 
         // can be processed while a ServiceHost is being closed, and such messages can try to update perf counters data, resulting in AVs or 
         // corruptions (see bug 249132 @ CSDMain). So instead of disposing a CounterSetInstance, we hold a WeakReference to it, until either 
@@ -174,5 +177,6 @@ namespace System.ServiceModel.Diagnostics
                 }
             }
         }
+#endif
     }
 }

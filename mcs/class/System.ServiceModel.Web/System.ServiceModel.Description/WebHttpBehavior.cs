@@ -293,7 +293,7 @@ namespace System.ServiceModel.Description
 			{
 				if (!(error is EndpointNotFoundException))
 					return;
-				fault = Message.CreateMessage (version, null);
+				fault = Message.CreateMessage (version, (string) null);
 				var prop = new HttpResponseMessageProperty ();
 				prop.StatusCode = HttpStatusCode.NotFound;
 				fault.Properties.Add (HttpResponseMessageProperty.Name, prop);

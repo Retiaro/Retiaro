@@ -1911,7 +1911,7 @@ namespace System.ServiceModel.Security
             try
             {
                 // CNG key, CNG permissions tests
-                using (RSA rsa = CngLightup.GetRSAPrivateKey(certificate))
+                using (RSA rsa = System.IdentityModel.CngLightup.GetRSAPrivateKey(certificate))
                 {
                     if (rsa != null)
                     {
@@ -1919,7 +1919,7 @@ namespace System.ServiceModel.Security
                     }
                 }
 
-                using (DSA dsa = CngLightup.GetDSAPrivateKey(certificate))
+                using (DSA dsa = System.IdentityModel.CngLightup.GetDSAPrivateKey(certificate))
                 {
                     if (dsa != null)
                     {
@@ -1927,7 +1927,7 @@ namespace System.ServiceModel.Security
                     }
                 }
 
-                using (ECDsa ecdsa = CngLightup.GetECDsaPrivateKey(certificate))
+                using (ECDsa ecdsa = System.IdentityModel.CngLightup.GetECDsaPrivateKey(certificate))
                 {
                     if (ecdsa != null)
                     {

@@ -34,8 +34,14 @@ using System.ServiceModel.Dispatcher;
 namespace System.ServiceModel.Web
 {
 	[AttributeUsage (AttributeTargets.Method)]
-	public sealed class WebGetAttribute : Attribute, IOperationBehavior
+	public sealed class WebGetAttribute : Attribute, IOperationBehavior, IOperationContractAttributeProvider
 	{
+		// A method with this attribute is an operation, even without OperationContractAttribute.
+		OperationContractAttribute IOperationContractAttributeProvider.GetOperationContractAttribute ()
+		{
+			return new OperationContractAttribute ();
+		}
+
 		WebAttributeInfo info = new WebAttributeInfo () { Method = "GET" };
 
 		internal WebAttributeInfo Info {
