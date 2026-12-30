@@ -661,6 +661,28 @@ namespace MonoTests.System.Net {
 		}
 
 		[Test]
+		public void PrefixBelongsToItsListener ()
+		{
+			string prefix = "http://localhost:" + NetworkHelpers.FindFreePort () + "/";
+			using (var first = new HttpListener ())
+			using (var third = new HttpListener ()) {
+				first.Prefixes.Add (prefix);
+				first.Start ();
+				using (var second = new HttpListener ()) {
+					second.Prefixes.Add (prefix);
+					Assert.Throws<HttpListenerException> (() => second.Start (), "second");
+				}
+				third.Prefixes.Add (prefix);
+				Assert.Throws<HttpListenerException> (() => third.Start (), "still used");
+				first.Prefixes.Clear ();
+				using (var last = new HttpListener ()) {
+					last.Prefixes.Add (prefix);
+					last.Start ();
+				}
+			}
+		}
+
+		[Test]
 		public void AddressAcceptsAnyName ()
 		{
 			Assert.AreEqual ("201", StatusOf ("127.0.0.1", "127.0.0.1"), "same address");

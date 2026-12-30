@@ -271,7 +271,7 @@ namespace System.Net {
 			coll.Add (prefix);
 		}
 
-		bool RemoveSpecial (ArrayList coll, ListenerPrefix prefix)
+		bool RemoveSpecial (ArrayList coll, ListenerPrefix prefix, HttpListener listener)
 		{
 			if (coll == null)
 				return false;
@@ -279,7 +279,7 @@ namespace System.Net {
 			int c = coll.Count;
 			for (int i = 0; i < c; i++) {
 				ListenerPrefix p = (ListenerPrefix) coll [i];
-				if (p.Path == prefix.Path) {
+				if (p.Path == prefix.Path && p.Listener == listener) {
 					coll.RemoveAt (i);
 					return true;
 				}
@@ -364,7 +364,7 @@ namespace System.Net {
 				do {
 					current = unhandled;
 					future = (current != null) ? (ArrayList) current.Clone () : new ArrayList ();
-					if (!RemoveSpecial (future, prefix))
+					if (!RemoveSpecial (future, prefix, listener))
 						break; // Prefix not found
 				} while (Interlocked.CompareExchange (ref unhandled, future, current) != current);
 				CheckIfRemove ();
@@ -375,7 +375,7 @@ namespace System.Net {
 				do {
 					current = all;
 					future = (current != null) ? (ArrayList) current.Clone () : new ArrayList ();
-					if (!RemoveSpecial (future, prefix))
+					if (!RemoveSpecial (future, prefix, listener))
 						break; // Prefix not found
 				} while (Interlocked.CompareExchange (ref all, future, current) != current);
 				CheckIfRemove ();
@@ -385,7 +385,7 @@ namespace System.Net {
 			Hashtable prefs, p2;
 			do {
 				prefs = prefixes;
-				if (!prefs.ContainsKey (prefix))
+				if (prefs [prefix] != listener)
 					break;
 
 				p2 = (Hashtable) prefs.Clone ();

@@ -66,10 +66,10 @@ namespace System.Net {
 		public void Clear ()
 		{
 			listener.CheckDisposed ();
-			prefixes.Clear ();
-			listener.DefaultServiceNameStore.Clear ();
 			if (listener.IsListening)
 				EndPointManager.RemoveListener (listener);
+			prefixes.Clear ();
+			listener.DefaultServiceNameStore.Clear ();
 		}
 
 		public bool Contains (string uriPrefix)
