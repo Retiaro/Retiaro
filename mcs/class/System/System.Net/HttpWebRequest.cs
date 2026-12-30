@@ -529,8 +529,7 @@ namespace System.Net
 		public string Host {
 			get {
 				Uri uri = UseCustomHost ? hostUri : Address;
-				return (!UseCustomHost || !hostHasPort) && Address.IsDefaultPort ?
-				    uri.Host : uri.Host + ":" + uri.Port;
+				return (UseCustomHost ? hostHasPort : !Address.IsDefaultPort) ? uri.Host + ":" + uri.Port : uri.Host;
 			}
 			set {
 				CheckRequestStarted ();
@@ -1084,6 +1083,22 @@ namespace System.Net
 			return RunWithTimeoutWorker (workerTask, timeout, Abort, () => Aborted, cts);
 		}
 
+		// Always after the server closed an idle connection, else only once.
+		bool CanSendAgain (WebOperation operation, WebExceptionStatus status, ref bool sentTwice)
+		{
+			if (status != WebExceptionStatus.KeepAliveFailure &&
+			    (sentTwice || operation.ReusedConnection || (status != WebExceptionStatus.ConnectionClosed && status != WebExceptionStatus.ReceiveFailure)))
+				return false;
+			if (Aborted || operation.BodyStarted || auth_state.NtlmAuthState != NtlmAuthState.None || proxy_auth_state.NtlmAuthState != NtlmAuthState.None)
+				return false;
+			if (gotRequestStream || sendChunked || contentLength > 0 || (method != "GET" && method != "HEAD"))
+				return false;
+			if (status == WebExceptionStatus.KeepAliveFailure)
+				return true;
+			sentTwice = true;
+			return true;
+		}
+
 		async Task<HttpWebResponse> MyGetResponseAsync (CancellationToken cancellationToken)
 		{
 			if (Aborted)
@@ -1112,6 +1127,7 @@ namespace System.Net
 				operation = SendRequest (false, null, cancellationToken);
 			}
 
+			bool sentTwice = false;
 			while (true) {
 				WebException throwMe = null;
 				HttpWebResponse response = null;
@@ -1127,7 +1143,14 @@ namespace System.Net
 					WebConnection.Debug ($"HWR GET RESPONSE LOOP: Req={ID} Op={operation?.ID} {auth_state.NtlmAuthState}");
 
 					writeStream = await operation.GetRequestStreamInternal ();
-					await writeStream.WriteRequestAsync (cancellationToken).ConfigureAwait (false);
+					if (operation.WriteError != null)
+						throw operation.WriteError;
+					try {
+						await writeStream.WriteRequestAsync (cancellationToken).ConfigureAwait (false);
+					} catch (Exception e) when (!Aborted && (e is IOException || e is WebException || e is ObjectDisposedException)) {
+						// The answer, or the error of the read, tells more.
+						await operation.GetResponseStream ().ConfigureAwait (false);
+					}
 
 					stream = await operation.GetResponseStream ();
 
@@ -1137,6 +1160,14 @@ namespace System.Net
 						stream, cancellationToken).ConfigureAwait (false);
 				} catch (Exception e) {
 					throwMe = GetWebException (e);
+				}
+
+				if (throwMe != null && CanSendAgain (operation, throwMe.Status, ref sentTwice)) {
+					lock (locker) {
+						currentOperation = null;
+						operation = SendRequest (true, null, cancellationToken);
+					}
+					continue;
 				}
 
 				WebConnection.Debug ($"HWR GET RESPONSE LOOP #1: Req={ID} Op={operation?.ID} - redirect={redirect} mustReadAll={mustReadAll} writeBuffer={writeBuffer != null} ntlm={ntlm != null} - {throwMe != null}");

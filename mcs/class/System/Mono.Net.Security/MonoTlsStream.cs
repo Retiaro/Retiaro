@@ -136,6 +136,8 @@ namespace Mono.Net.Security
 					status = WebExceptionStatus.RequestCanceled;
 				else if (CertificateValidationFailed)
 					status = WebExceptionStatus.TrustFailure;
+				else if (ex is IOException)
+					status = WebExceptionStatus.SendFailure;
 				else
 					status = WebExceptionStatus.SecureChannelFailure;
 

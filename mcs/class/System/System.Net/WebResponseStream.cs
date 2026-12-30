@@ -131,7 +131,7 @@ namespace System.Net
 			try {
 				nbytes = await ProcessRead (buffer, offset, count, cancellationToken).ConfigureAwait (false);
 			} catch (Exception e) {
-				throwMe = GetReadException (WebExceptionStatus.ReceiveFailure, e, "ReadAsync");
+				throwMe = GetReadException (WebExceptionStatus.ReceiveFailure, e);
 			}
 
 			WebConnection.Debug ($"{ME} READ ASYNC #3: {nbytes} {throwMe?.Message}");
@@ -424,18 +424,59 @@ namespace System.Net
 			}
 		}
 
-		WebException GetReadException (WebExceptionStatus status, Exception error, string where)
+		static WebException GetParseException (string section, string detail = null)
+		{
+			string message = SR.net_webstatus_ServerProtocolViolation + ". Section=" + section;
+			if (detail != null)
+				message += " Detail=" + detail;
+			return new WebException (message, WebExceptionStatus.ServerProtocolViolation);
+		}
+
+		static bool EndsWithCrLf (BufferOffsetSize buffer, int pos)
+		{
+			return Configuration.SettingsSectionInternal.Section.UseUnsafeHeaderParsing || (pos > 1 && buffer.Buffer [pos - 2] == '\r');
+		}
+
+		// HTTP/<digits>.<digits> <three digits>, then the end of the line or a space.
+		static bool IsStatusLine (string line)
+		{
+			if (!line.StartsWith ("HTTP/", StringComparison.Ordinal))
+				return false;
+			int pos = 5;
+			return SkipDigits (line, ref pos) > 0 && pos < line.Length && line [pos++] == '.' &&
+				SkipDigits (line, ref pos) > 0 && pos < line.Length && line [pos++] == ' ' &&
+				SkipDigits (line, ref pos) == 3 && (pos == line.Length || line [pos] == ' ');
+		}
+
+		static int SkipDigits (string line, ref int pos)
+		{
+			int start = pos;
+			while (pos < line.Length && line [pos] >= '0' && line [pos] <= '9')
+				pos++;
+			return pos - start;
+		}
+
+		static void CheckHeaderName (string name)
+		{
+			for (int i = 0; i < name.Length; i++) {
+				char c = name [i];
+				if (c <= ' ' || c >= 127 || "()<>@,;:\\\"/[]?={}".IndexOf (c) != -1)
+					throw GetParseException ("ResponseHeader", i == 0 ? SR.net_WebResponseParseError_InvalidHeaderName : SR.net_WebResponseParseError_CrLfError);
+			}
+			if (name.Length == 0)
+				throw GetParseException ("ResponseHeader", SR.net_WebResponseParseError_InvalidHeaderName);
+		}
+
+		WebException GetReadException (WebExceptionStatus status, Exception error)
 		{
 			error = GetException (error);
-			string msg = $"Error getting response stream ({where}): {status}";
 			if (error == null)
-				return new WebException ($"Error getting response stream ({where}): {status}", status);
+				return WebConnection.GetException (status, null);
 			if (error is WebException wexc)
 				return wexc;
 			if (Operation.Aborted || error is OperationCanceledException || error is ObjectDisposedException)
 				return HttpWebRequest.CreateRequestAbortedException ();
-			return new WebException ($"Error getting response stream ({where}): {status} {error.Message}", status,
-						 WebExceptionInternalStatus.RequestFatal, error);
+			return WebConnection.GetException (status, error);
 		}
 
 		internal async Task InitReadAsync (CancellationToken cancellationToken)
@@ -451,16 +492,21 @@ namespace System.Net
 
 				WebConnection.Debug ($"{ME} INIT READ ASYNC LOOP: {state} {position} - {buffer.Offset}/{buffer.Size}");
 
-				var nread = await RequestStream.InnerStream.ReadAsync (
-					buffer.Buffer, buffer.Offset, buffer.Size, cancellationToken).ConfigureAwait (false);
+				int nread;
+				try {
+					nread = await RequestStream.InnerStream.ReadAsync (
+						buffer.Buffer, buffer.Offset, buffer.Size, cancellationToken).ConfigureAwait (false);
+				} catch (Exception e) {
+					throw GetReadException (Operation.ReusedConnection && buffer.Offset == 0 ? WebExceptionStatus.KeepAliveFailure : WebExceptionStatus.ReceiveFailure, e);
+				}
 
 				WebConnection.Debug ($"{ME} INIT READ ASYNC LOOP #1: {state} {position} - {buffer.Offset}/{buffer.Size} - {nread}");
 
 				if (nread == 0)
-					throw GetReadException (WebExceptionStatus.ReceiveFailure, null, "ReadDoneAsync2");
+					throw GetReadException (Operation.ReusedConnection && buffer.Offset == 0 ? WebExceptionStatus.KeepAliveFailure : WebExceptionStatus.ConnectionClosed, null);
 
 				if (nread < 0)
-					throw GetReadException (WebExceptionStatus.ServerProtocolViolation, null, "ReadDoneAsync3");
+					throw GetReadException (WebExceptionStatus.ServerProtocolViolation, null);
 
 				buffer.Offset += nread;
 				buffer.Size -= nread;
@@ -472,12 +518,14 @@ namespace System.Net
 							position = oldPos;
 					} catch (Exception e) {
 						WebConnection.Debug ($"{ME} INIT READ ASYNC FAILED: {e.Message}\n{e}");
-						throw GetReadException (WebExceptionStatus.ServerProtocolViolation, e, "ReadDoneAsync4");
+						if (e is WebException)
+							throw;
+						throw GetParseException (state == ReadState.Headers ? "ResponseHeader" : "ResponseStatusLine");
 					}
 				}
 
 				if (state == ReadState.Aborted)
-					throw GetReadException (WebExceptionStatus.RequestCanceled, null, "ReadDoneAsync5");
+					throw GetReadException (WebExceptionStatus.RequestCanceled, null);
 
 				if (state == ReadState.Content) {
 					buffer.Size = buffer.Offset - position;
@@ -500,7 +548,7 @@ namespace System.Net
 			try {
 				Initialize (buffer);
 			} catch (Exception e) {
-				throw GetReadException (WebExceptionStatus.ReceiveFailure, e, "ReadDoneAsync6");
+				throw GetReadException (WebExceptionStatus.ReceiveFailure, e);
 			}
 		}
 
@@ -512,7 +560,7 @@ namespace System.Net
 			bool emptyFirstLine = false;
 			do {
 				if (state == ReadState.Aborted)
-					throw GetReadException (WebExceptionStatus.RequestCanceled, null, "GetResponse");
+					throw GetReadException (WebExceptionStatus.RequestCanceled, null);
 
 				if (state == ReadState.None) {
 					lineok = WebConnection.ReadLine (buffer.Buffer, ref pos, buffer.Offset, ref line);
@@ -524,11 +572,16 @@ namespace System.Net
 						continue;
 					}
 					emptyFirstLine = false;
+					if (!EndsWithCrLf (buffer, pos))
+						throw GetParseException ("ResponseStatusLine");
 					state = ReadState.Status;
+
+					if (!Configuration.SettingsSectionInternal.Section.UseUnsafeHeaderParsing && !IsStatusLine (line))
+						throw GetParseException ("ResponseStatusLine");
 
 					string[] parts = line.Split (' ');
 					if (parts.Length < 2)
-						throw GetReadException (WebExceptionStatus.ServerProtocolViolation, null, "GetResponse");
+						throw GetParseException ("ResponseStatusLine");
 
 					if (String.Compare (parts[0], "HTTP/1.1", true) == 0) {
 						Version = HttpVersion.Version11;
@@ -557,6 +610,8 @@ namespace System.Net
 					while (!finished) {
 						if (WebConnection.ReadLine (buffer.Buffer, ref pos, buffer.Offset, ref line) == false)
 							break;
+						if (!EndsWithCrLf (buffer, pos))
+							throw GetParseException ("ResponseHeader", SR.net_WebResponseParseError_CrLfError);
 
 						if (line == null) {
 							// Empty line: end of headers
@@ -567,7 +622,7 @@ namespace System.Net
 						if (line.Length > 0 && (line[0] == ' ' || line[0] == '\t')) {
 							int count = headerList.Count - 1;
 							if (count < 0)
-								break;
+								throw GetParseException ("ResponseHeader", SR.net_WebResponseParseError_InvalidHeaderName);
 
 							string prev = headerList[count] + line;
 							headerList[count] = prev;
@@ -584,9 +639,11 @@ namespace System.Net
 
 						int pos_s = s.IndexOf (':');
 						if (pos_s == -1)
-							throw new ArgumentException ("no colon found", "header");
+							throw GetParseException ("ResponseHeader", SR.net_WebResponseParseError_CrLfError);
 
-						var header = s.Substring (0, pos_s);
+						var header = s.Substring (0, pos_s).TrimEnd (' ', '\t');
+						if (!Configuration.SettingsSectionInternal.Section.UseUnsafeHeaderParsing)
+							CheckHeaderName (header);
 						var value = s.Substring (pos_s + 1).Trim ();
 
 						if (WebHeaderCollection.AllowMultiValues (header)) {
@@ -617,7 +674,7 @@ namespace System.Net
 				}
 			} while (emptyFirstLine || isContinue);
 
-			throw GetReadException (WebExceptionStatus.ServerProtocolViolation, null, "GetResponse");
+			throw GetReadException (WebExceptionStatus.ServerProtocolViolation, null);
 		}
 	}
 }

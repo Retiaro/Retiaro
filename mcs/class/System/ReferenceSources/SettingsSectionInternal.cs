@@ -28,6 +28,28 @@ namespace System.Net.Configuration {
 		internal bool CheckCertificateRevocationList { get; set; }
 		internal EncryptionPolicy EncryptionPolicy { get; private set; }
 
+		// Programs set this field with reflection, so its name is the one of .NET Framework.
+		bool useUnsafeHeaderParsing;
+		bool headerParsingRead;
+
+		internal bool UseUnsafeHeaderParsing {
+			get {
+				if (!headerParsingRead) {
+#if CONFIGURATION_DEP && !MOBILE
+					try {
+						var config = (SettingsSection) System.Configuration.ConfigurationManager.GetSection ("system.net/settings");
+						if (config != null && config.HttpWebRequest.UseUnsafeHeaderParsing)
+							useUnsafeHeaderParsing = true;
+					} catch {
+					}
+#endif
+					headerParsingRead = true;
+				}
+
+				return useUnsafeHeaderParsing;
+			}
+		}
+
 		internal bool Ipv6Enabled {
 			get {
 #if CONFIGURATION_DEP && !MOBILE

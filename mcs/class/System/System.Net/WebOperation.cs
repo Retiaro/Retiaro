@@ -98,6 +98,15 @@ namespace System.Net
 		int requestSent;
 		int finished;
 
+		// The connection already answered an earlier request.
+		internal bool ReusedConnection { get; set; }
+
+		// A part of the body may have been sent.
+		internal bool BodyStarted { get; set; }
+
+		// GetResponse throws it, even when the server answered.
+		internal WebException WriteError { get; set; }
+
 		public bool Aborted {
 			get {
 				if (disposedInfo != null || Request.Aborted)

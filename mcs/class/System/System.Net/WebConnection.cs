@@ -28,6 +28,7 @@
 // OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
+using System.Security.Authentication;
 using System.Security.Authentication.ExtendedProtection;
 using System.IO;
 using System.Collections;
@@ -136,8 +137,9 @@ namespace System.Net
 					hostEntry = ServicePoint.HostEntry;
 					if (hostEntry == null) {
 #endif
-				throw GetException (ServicePoint.UsesProxy ? WebExceptionStatus.ProxyNameResolutionFailure :
-						    WebExceptionStatus.NameResolutionFailure, null);
+				var status = ServicePoint.UsesProxy ? WebExceptionStatus.ProxyNameResolutionFailure :
+					WebExceptionStatus.NameResolutionFailure;
+				throw new WebException ($"{GetStatusText (status)}: '{ServicePoint.Address.Host}'", status);
 #if MONOTOUCH && !MONOTOUCH_TV && !MONOTOUCH_WATCH
 					}
 #endif
@@ -254,7 +256,7 @@ namespace System.Net
 				Debug ($"WC CREATE STREAM EX: Cnc={ID} {requestID} {operation.Aborted} - {ex.Message}");
 				if (operation.Aborted || monoTlsStream == null)
 					throw GetException (WebExceptionStatus.ConnectFailure, ex);
-				throw GetException (monoTlsStream.ExceptionStatus, ex);
+				throw GetException (monoTlsStream.ExceptionStatus, monoTlsStream.ExceptionStatus == WebExceptionStatus.SecureChannelFailure && ex is AuthenticationException ? null : ex);
 			} finally {
 				Debug ($"WC CREATE STREAM DONE: Cnc={ID} {requestID}");
 			}
@@ -283,6 +285,7 @@ namespace System.Net
 				}
 			}
 
+			operation.ReusedConnection = reused;
 			var success = await CreateStream (operation, reused, cancellationToken).ConfigureAwait (false);
 
 			Debug ($"WC INIT CONNECTION #3: Cnc={ID} Op={operation.ID} - {success}");
@@ -306,11 +309,41 @@ namespace System.Net
 		internal static WebException GetException (WebExceptionStatus status, Exception error)
 		{
 			if (error == null)
-				return new WebException ($"Error: {status}", status);
+				return new WebException (GetStatusText (status), status);
 			if (error is WebException wex)
 				return wex;
-			return new WebException ($"Error: {status} ({error.Message})", status,
+			return new WebException (GetStatusText (status), status,
 						 WebExceptionInternalStatus.RequestFatal, error);
+		}
+
+		static string GetStatusText (WebExceptionStatus status)
+		{
+			switch (status) {
+			case WebExceptionStatus.NameResolutionFailure:
+				return SR.net_webstatus_NameResolutionFailure;
+			case WebExceptionStatus.ProxyNameResolutionFailure:
+				return SR.net_webstatus_ProxyNameResolutionFailure;
+			case WebExceptionStatus.ConnectFailure:
+				return SR.net_webstatus_ConnectFailure;
+			case WebExceptionStatus.ReceiveFailure:
+				return SR.Format (SR.net_connclosed, SR.net_webstatus_ReceiveFailure);
+			case WebExceptionStatus.SendFailure:
+				return SR.Format (SR.net_connclosed, SR.net_webstatus_SendFailure);
+			case WebExceptionStatus.KeepAliveFailure:
+				return SR.Format (SR.net_connclosed, SR.net_webstatus_KeepAliveFailure);
+			case WebExceptionStatus.ConnectionClosed:
+				return SR.Format (SR.net_connclosed, SR.net_webstatus_ConnectionClosed);
+			case WebExceptionStatus.TrustFailure:
+				return SR.Format (SR.net_connclosed, SR.net_webstatus_TrustFailure);
+			case WebExceptionStatus.SecureChannelFailure:
+				return SR.Format (SR.net_requestaborted, SR.net_webstatus_SecureChannelFailure);
+			case WebExceptionStatus.RequestCanceled:
+				return SR.Format (SR.net_requestaborted, SR.net_webstatus_RequestCanceled);
+			case WebExceptionStatus.ServerProtocolViolation:
+				return SR.net_webstatus_ServerProtocolViolation + ".";
+			default:
+				return $"Error: {status}";
+			}
 		}
 
 		internal static bool ReadLine (byte[] buffer, ref int start, int max, ref string output)

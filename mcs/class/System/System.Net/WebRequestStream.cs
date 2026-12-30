@@ -147,7 +147,7 @@ namespace System.Net
 			if (cancellationToken.IsCancellationRequested)
 				return Task.FromCanceled (cancellationToken);
 
-			Operation.ThrowIfClosedOrDisposed (cancellationToken);
+			Operation.ThrowIfDisposed (cancellationToken);
 
 			if (Operation.WriteBuffer != null)
 				throw new InvalidOperationException ();
@@ -182,8 +182,10 @@ namespace System.Net
 				var oldError = Operation.CheckDisposed (cancellationToken);
 				if (oldError != null)
 					ex = oldError.SourceException;
-				else if (ex is SocketException)
-					ex = new IOException ("Error writing request", ex);
+				else if (ex is SocketException || ex is ObjectDisposedException)
+					ex = new IOException (SR.Format (SR.net_io_writefailure, ex.Message), ex);
+				if (ex is IOException)
+					Operation.WriteError = WebConnection.GetException (WebExceptionStatus.SendFailure, ex);
 
 				Operation.CompleteRequestWritten (this, ex);
 
@@ -192,13 +194,13 @@ namespace System.Net
 
 				if (oldError != null)
 					oldError.Throw ();
-				throw;
+				ExceptionDispatchInfo.Capture (ex).Throw ();
 			}
 		}
 
 		async Task ProcessWrite (byte[] buffer, int offset, int size, CancellationToken cancellationToken)
 		{
-			Operation.ThrowIfClosedOrDisposed (cancellationToken);
+			Operation.ThrowIfDisposed (cancellationToken);
 
 			if (sendChunked) {
 				requestWritten = true;
@@ -243,6 +245,9 @@ namespace System.Net
 				}
 			}
 
+			Operation.BodyStarted = true;
+			if (Operation.Closed && !Operation.Aborted)
+				throw new IOException (SR.Format (SR.net_io_writefailure, SR.net_io_connectionclosed));
 			await InnerStream.WriteAsync (buffer, offset, size, cancellationToken).ConfigureAwait (false);
 		}
 
@@ -323,7 +328,7 @@ namespace System.Net
 			} catch (Exception e) {
 				if (e is WebException || e is OperationCanceledException)
 					throw;
-				throw new WebException ("Error writing headers", WebExceptionStatus.SendFailure, WebExceptionInternalStatus.RequestFatal, e);
+				throw WebConnection.GetException (WebExceptionStatus.SendFailure, e);
 			}
 		}
 
@@ -354,8 +359,10 @@ namespace System.Net
 			WebConnection.Debug ($"{ME} WRITE REQUEST #1: {buffer != null}");
 
 			Operation.ThrowIfClosedOrDisposed (cancellationToken);
-			if (buffer != null && buffer.Size > 0)
+			if (buffer != null && buffer.Size > 0) {
+				Operation.BodyStarted = true;
 				await InnerStream.WriteAsync (buffer.Buffer, 0, buffer.Size, cancellationToken);
+			}
 
 			await FinishWriting (cancellationToken);
 		}

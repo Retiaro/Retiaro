@@ -49,6 +49,35 @@ namespace MonoTests.System.Net
 		}
 
 		[Test]
+		public void ErrorsOfBrokenAnswers ()
+		{
+			Assert.AreEqual ("ConnectionClosed", StatusOfAnswer (""), "nothing");
+			Assert.AreEqual ("ConnectionClosed", StatusOfAnswer ("HTTP/1.1 200 OK\r\nContent-Le"), "part of the headers");
+			Assert.AreEqual ("ConnectionClosed", StatusOfAnswer ("", "POST"), "nothing after a POST");
+			Assert.AreEqual ("ServerProtocolViolation", StatusOfAnswer ("abc\r\n\r\n"), "one word");
+			Assert.AreEqual ("ServerProtocolViolation", StatusOfAnswer ("HTTP/1.1 20 OK\r\n\r\n"), "two digits");
+			Assert.AreEqual ("ServerProtocolViolation", StatusOfAnswer ("HTTP/1.1 200 OK\r\nA B: c\r\n\r\n"), "header name");
+			Assert.AreEqual ("ServerProtocolViolation", StatusOfAnswer ("HTTP/1.1 200 OK\r\nabc\r\n\r\n"), "no colon");
+			Assert.AreEqual ("ServerProtocolViolation", StatusOfAnswer ("HTTP/1.1 200 OK\r\n a: b\r\n\r\n"), "space first");
+			Assert.AreEqual ("ServerProtocolViolation", StatusOfAnswer ("HTTP/1.1 200 OK\nContent-Length: 0\n\n"), "no carriage return");
+			Assert.AreEqual ("200", StatusOfAnswer ("HTTP/1.1 200\r\nA : c\r\n d\r\n\r\n"), "no text, second line");
+		}
+
+		[Test]
+		public void UnsafeHeaderParsing ()
+		{
+			var type = typeof (global::System.Net.Configuration.SettingsSection).Assembly.GetType ("System.Net.Configuration.SettingsSectionInternal");
+			var section = type.GetProperty ("Section", BindingFlags.Static | BindingFlags.NonPublic).GetValue (null, null);
+			var field = type.GetField ("useUnsafeHeaderParsing", BindingFlags.Instance | BindingFlags.NonPublic);
+			field.SetValue (section, true);
+			try {
+				Assert.AreEqual ("200", StatusOfAnswer ("HTTP/1.1 200 OK\r\nA B: c\r\n\r\n"));
+			} finally {
+				field.SetValue (section, false);
+			}
+		}
+
+		[Test]
 		public void ConnectErrorHasTheAddress ()
 		{
 			var address = new IPEndPoint (IPAddress.Loopback, NetworkHelpers.FindFreePort ());
@@ -59,6 +88,120 @@ namespace MonoTests.System.Net
 			using (var socket = new Socket (AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)) {
 				var error = Assert.Throws<SocketException> (() => socket.EndConnect (socket.BeginConnect (address, null, null)), "BeginConnect");
 				Assert.IsTrue (error.Message.EndsWith (" " + address, StringComparison.Ordinal), "BeginConnect");
+			}
+		}
+
+		[Test]
+		public void SendsAgainBeforeTheBody ()
+		{
+			Assert.AreEqual ("ConnectionClosed 2", AnswerOfServer ((connection, request) => "", "GET"), "GET");
+			Assert.AreEqual ("ConnectionClosed 1", AnswerOfServer ((connection, request) => "", "POST"), "POST");
+			Assert.AreEqual ("ConnectionClosed 1", AnswerOfServer ((connection, request) => "", "EMPTY"), "POST without a body");
+			Assert.AreEqual ("200 2", AnswerOfServer ((connection, request) => connection == 1 ? "" : "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", "GET"), "second connection");
+		}
+
+		[Test]
+		public void SendsAgainWhenAnIdleConnectionIsClosed ()
+		{
+			Func<int, int, string> answer = (connection, request) => connection == 1 && request == 2 ? "" : "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+			Assert.AreEqual ("200 1, 200 2", AnswerOfServer (answer, "GET", "GET"), "GET");
+			Assert.AreEqual ("200 1, KeepAliveFailure 1", AnswerOfServer (answer, "GET", "POST"), "POST");
+		}
+
+		[Test]
+		public void AnswerBeforeTheEndOfTheBody ()
+		{
+			Assert.AreEqual ("413 1", AnswerOfServer ((connection, request) => "HTTP/1.1 413 Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", "LARGE"));
+		}
+
+		static string StatusOfAnswer (string answer, string method = "GET")
+		{
+			return AnswerOfServer ((connection, request) => answer, method).Split (new [] { ' ' }) [0];
+		}
+
+		// The status of each request and the number of connections. An empty answer closes the connection.
+		static string AnswerOfServer (Func<int, int, string> answer, params string[] methods)
+		{
+			using (var server = new Socket (AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)) {
+				int connections = 0;
+				server.Bind (new IPEndPoint (IPAddress.Loopback, 0));
+				server.Listen (10);
+				new Thread (() => {
+					try {
+						while (true) {
+							var client = server.Accept ();
+							int connection = Interlocked.Increment (ref connections);
+							new Thread (() => ServeAnswers (client, connection, answer)) { IsBackground = true }.Start ();
+						}
+					} catch (SocketException) {
+					} catch (ObjectDisposedException) {
+					}
+				}) { IsBackground = true }.Start ();
+				var result = new List<string> ();
+				foreach (string method in methods) {
+					var request = (HttpWebRequest) WebRequest.Create ("http://" + server.LocalEndPoint + "/");
+					request.Proxy = null;
+					request.Timeout = 10000;
+					request.ServicePoint.Expect100Continue = false;
+					string status;
+					try {
+						if (method != "GET") {
+							request.Method = "POST";
+							var body = new byte [method == "LARGE" ? 20000000 : method == "EMPTY" ? 0 : 3];
+							using (var stream = request.GetRequestStream ())
+								stream.Write (body, 0, body.Length);
+						}
+						using (var response = (HttpWebResponse) request.GetResponse ())
+							status = ((int) response.StatusCode).ToString ();
+					} catch (WebException e) {
+						status = e.Response != null ? ((int) ((HttpWebResponse) e.Response).StatusCode).ToString () : e.Status.ToString ();
+					}
+					result.Add (status + " " + connections);
+				}
+				return string.Join (", ", result);
+			}
+		}
+
+		static void ServeAnswers (Socket client, int connection, Func<int, int, string> answer)
+		{
+			try {
+				using (client)
+				using (var stream = new NetworkStream (client)) {
+					client.ReceiveTimeout = 5000;
+					for (int request = 1; ; request++) {
+						int body = 0;
+						var line = new StringBuilder ();
+						while (true) {
+							int c = stream.ReadByte ();
+							if (c < 0)
+								return;
+							if (c == '\r')
+								continue;
+							if (c != '\n') {
+								line.Append ((char) c);
+								continue;
+							}
+							if (line.Length == 0)
+								break;
+							if (line.ToString ().StartsWith ("Content-Length: ", StringComparison.Ordinal))
+								body = int.Parse (line.ToString (16, line.Length - 16));
+							line.Clear ();
+						}
+						if (body < 1000)
+							for (int i = 0; i < body; i++)
+								stream.ReadByte ();
+						var bytes = Encoding.ASCII.GetBytes (answer (connection, request));
+						stream.Write (bytes, 0, bytes.Length);
+						if (bytes.Length == 0 || body > 1000 || !answer (connection, request).EndsWith ("\r\n\r\n", StringComparison.Ordinal)) {
+							client.Shutdown (SocketShutdown.Send);
+							while (client.Receive (new byte [65536]) > 0) {
+							}
+							return;
+						}
+					}
+				}
+			} catch (IOException) {
+			} catch (SocketException) {
 			}
 		}
 
@@ -1546,7 +1689,7 @@ namespace MonoTests.System.Net
 
 			Thread.Sleep (three_seconds_in_milliseconds * 2);
 
-			var sw = new StringWriter ();
+			var sw = new StringWriter { NewLine = "\r\n" };
 			sw.WriteLine ("HTTP/1.1 200 OK");
 			sw.WriteLine ("Content-Type: text/plain");
 			sw.WriteLine ("Content-Length: " + response_of_timeout_handler.Length);
@@ -1580,7 +1723,7 @@ namespace MonoTests.System.Net
 			StreamReader sr = new StreamReader (ms, Encoding.UTF8);
 			string request = sr.ReadToEnd ();
 
-			StringWriter sw = new StringWriter ();
+			StringWriter sw = new StringWriter { NewLine = "\r\n" };
 			sw.WriteLine ("HTTP/1.1 200 OK");
 			sw.WriteLine ("Content-Type: text/xml");
 			sw.WriteLine ("Content-Length: " + request.Length.ToString (CultureInfo.InvariantCulture));
@@ -1614,7 +1757,7 @@ namespace MonoTests.System.Net
 				statusLine = sr.ReadLine ();
 			}
 
-			StringWriter sw = new StringWriter ();
+			StringWriter sw = new StringWriter { NewLine = "\r\n" };
 			if (statusLine.StartsWith ("POST /original/")) {
 				sw.WriteLine ("HTTP/1.0 302 Found");
 				EndPoint ep = socket.LocalEndPoint;
@@ -1651,7 +1794,7 @@ namespace MonoTests.System.Net
 					bytesReceived = 0;
 				}
 			}
-			StringWriter sw = new StringWriter ();
+			StringWriter sw = new StringWriter { NewLine = "\r\n" };
 			sw.WriteLine ("HTTP/1.1 500 Too Lazy");
 			sw.WriteLine ("Content-Length: 0");
 			sw.WriteLine ();
@@ -1662,7 +1805,7 @@ namespace MonoTests.System.Net
 
 		static byte [] NoContentLengthHandler (Socket socket)
 		{
-			StringWriter sw = new StringWriter ();
+			StringWriter sw = new StringWriter { NewLine = "\r\n" };
 			sw.WriteLine ("HTTP/1.1 500 Too Lazy");
 			sw.WriteLine ();
 			sw.Flush ();
@@ -1674,7 +1817,7 @@ namespace MonoTests.System.Net
 		{
 			SocketResponder.ReadHttpHeader (socket);
 
-			StringWriter sw = new StringWriter ();
+			StringWriter sw = new StringWriter { NewLine = "\r\n" };
 			sw.WriteLine ("HTTP/1.1 304 Not Modified");
 			sw.WriteLine ("Date: Fri, 06 Feb 2009 12:50:26 GMT");
 			sw.WriteLine ("Server: Apache/2.2.6 (Debian) PHP/5.2.6-2+b1 with Suhosin-Patch mod_ssl/2.2.6 OpenSSL/0.9.8g");
@@ -1717,7 +1860,7 @@ namespace MonoTests.System.Net
 					verb = parts [0];
 			}
 
-			StringWriter sw = new StringWriter ();
+			StringWriter sw = new StringWriter { NewLine = "\r\n" };
 			sw.WriteLine ("HTTP/1.1 200 OK");
 			sw.WriteLine ("Content-Type: text/plain");
 			sw.WriteLine ("Content-Length: " + verb.Length);
@@ -1762,7 +1905,7 @@ namespace MonoTests.System.Net
 				}
 			}
 
-			StringWriter sw = new StringWriter ();
+			StringWriter sw = new StringWriter { NewLine = "\r\n" };
 			if (!have_auth) {
 				sw.WriteLine ("HTTP/1.0 401 Invalid Credentials");
 				sw.WriteLine ("WWW-Authenticate: basic Yeah");
@@ -2817,7 +2960,7 @@ namespace MonoTests.System.Net
 				}
 			}
 
-			StringWriter sw = new StringWriter ();
+			StringWriter sw = new StringWriter { NewLine = "\r\n" };
 			sw.WriteLine ("HTTP/1.1 200 OK");
 			sw.WriteLine ("Content-Type: text/xml");
 			sw.WriteLine ("Set-Cookie: " + cookies);
@@ -3370,7 +3513,7 @@ namespace MonoTests.System.Net
 						bytesReceived = 0;
 					}
 				}
-				var sw = new StringWriter ();
+				var sw = new StringWriter { NewLine = "\r\n" };
 				sw.WriteLine ("HTTP/1.1 500 Too Lazy");
 				sw.WriteLine ($"Content-Length: {message.Length}");
 				sw.WriteLine ();

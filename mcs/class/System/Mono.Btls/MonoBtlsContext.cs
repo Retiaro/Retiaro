@@ -191,6 +191,10 @@ namespace Mono.Btls
 			}
 		}
 
+		// SSL_R_WRONG_VERSION_NUMBER and SSL_R_CERTIFICATE_VERIFY_FAILED of the SSL library.
+		const int WrongVersionNumber = 0x100000f7;
+		const int CertificateVerifyFailed = 0x1000007d;
+
 		static Exception GetException (MonoBtlsSslError status)
 		{
 			string file;
@@ -198,6 +202,13 @@ namespace Mono.Btls
 			var error = MonoBtlsError.GetError (out file, out line);
 			if (error == 0)
 				return new MonoBtlsException (status);
+
+			switch (error) {
+			case WrongVersionNumber:
+				return new IOException (SR.net_ssl_io_frame);
+			case CertificateVerifyFailed:
+				return new AuthenticationException (SR.net_ssl_io_cert_validation);
+			}
 
 			var reason = MonoBtlsError.GetErrorReason (error);
 			if (reason > 0)
@@ -322,7 +333,7 @@ namespace Mono.Btls
 
 			if (IsServer && AskForClientCertificate && !certificateValidated) {
 				if (!ValidateCertificate (null, null))
-					throw new TlsException (AlertDescription.CertificateUnknown);
+					throw new AuthenticationException (SR.net_ssl_io_cert_validation);
 			}
 
 			var cipher = (CipherSuiteCode)ssl.GetCipher ();
