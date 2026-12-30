@@ -1936,6 +1936,10 @@ namespace System.Runtime.InteropServices
 
 		public static Exception GetExceptionForHR (int errorCode, IntPtr errorInfo)
 		{
+			// a success also leaves the pending error info alone
+			if (errorCode >= 0)
+				return null;
+
 #if FEATURE_COMINTEROP
 			IErrorInfo info = null;
 			if (errorInfo != (IntPtr)(-1)) {

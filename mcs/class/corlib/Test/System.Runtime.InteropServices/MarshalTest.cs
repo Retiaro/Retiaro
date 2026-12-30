@@ -1329,6 +1329,35 @@ namespace MonoTests.System.Runtime.InteropServices
 			Assert.AreEqual (0, CreateBindCtxRef (0, ref sameManaged), "#12");
 			Assert.IsTrue (sameManaged is global::System.Runtime.InteropServices.ComTypes.IBindCtx, "#13");
 		}
+
+		[DllImport ("oleaut32")]
+		static extern int CreateErrorInfo (out IntPtr errorInfo);
+
+		[DllImport ("oleaut32")]
+		static extern int SetErrorInfo (int reserved, IntPtr errorInfo);
+
+		[DllImport ("oleaut32")]
+		static extern int GetErrorInfo (int reserved, out IntPtr errorInfo);
+
+		[Test]
+		public void PendingErrorInfoIsKept ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("COM needs Windows.");
+
+			object obj = null;
+			Assert.AreEqual (0, CreateBindCtxInOut (0, ref obj), "#1");
+			IntPtr errorInfo, found;
+			Assert.AreEqual (0, CreateErrorInfo (out errorInfo), "#2");
+			Assert.AreEqual (0, SetErrorInfo (0, errorInfo), "#3");
+			Assert.IsFalse (obj is global::System.Runtime.InteropServices.ComTypes.IStream, "#4");
+			Marshal.ThrowExceptionForHR (0);
+			Assert.IsNull (Marshal.GetExceptionForHR (1), "#4b");
+			Assert.AreEqual (0, GetErrorInfo (0, out found), "#5");
+			Assert.AreNotEqual (IntPtr.Zero, found, "#6");
+			Marshal.Release (found);
+			Marshal.Release (errorInfo);
+		}
 #endif
 	}
 #if !MOBILE

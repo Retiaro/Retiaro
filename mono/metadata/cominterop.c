@@ -639,15 +639,15 @@ mono_cominterop_method_com_visible (MonoMethod *method)
 }
 
 static void
-cominterop_set_hr_error (MonoError *oerror, int hr)
+cominterop_set_hr_error_full (MonoError *oerror, int hr, gpointer error_info)
 {
 	ERROR_DECL (error);
 	MonoException* ex;
-	void* params[1] = {&hr};
+	void* params[2] = {&hr, &error_info};
 
 	MONO_STATIC_POINTER_INIT (MonoMethod, throw_exception_for_hr)
 
-		throw_exception_for_hr = mono_class_get_method_from_name_checked (mono_defaults.marshal_class, "GetExceptionForHR", 1, 0, error);
+		throw_exception_for_hr = mono_class_get_method_from_name_checked (mono_defaults.marshal_class, "GetExceptionForHR", 2, 0, error);
 		mono_error_assert_ok (error);
 
 	MONO_STATIC_POINTER_INIT_END (MonoMethod, throw_exception_for_hr)
@@ -657,6 +657,12 @@ cominterop_set_hr_error (MonoError *oerror, int hr)
 	mono_error_assert_ok (error);
 
 	mono_error_set_exception_instance (oerror, ex);
+}
+
+static void
+cominterop_set_hr_error (MonoError *oerror, int hr)
+{
+	cominterop_set_hr_error_full (oerror, hr, NULL);
 }
 
 /**
@@ -695,7 +701,8 @@ cominterop_get_interface_checked (MonoComObjectHandle obj, MonoClass* ic, MonoEr
 	int const hr = mono_IUnknown_QueryInterface (MONO_HANDLE_GETVAL (obj, iunknown), iid, &itf);
 	if (hr < 0) {
 		g_assert (!itf);
-		cominterop_set_hr_error (error, hr);
+		/* QueryInterface has no error info: leave the one of the previous call to the program */
+		cominterop_set_hr_error_full (error, hr, GINT_TO_POINTER (-1));
 		g_assert (!is_ok (error));
 		return NULL;
 	}
