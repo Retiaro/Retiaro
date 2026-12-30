@@ -1,0 +1,10 @@
+../../build/common/Consts.cs
+../../build/common/SR.cs
+Assembly/AssemblyInfo.cs
+ReferenceSources/SR.cs
+../referencesource/System.Device/CivicAddressResolver.cs
+../referencesource/System.Device/GeoCoordinate.cs
+../referencesource/System.Device/GeoCoordinateWatcher.cs
+../referencesource/System.Device/GeoCoordinateWatcherInternal.cs
+../referencesource/System.Device/GeoPosition.cs
+../referencesource/System.Device/Internals.cs

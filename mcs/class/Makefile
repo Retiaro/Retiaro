@@ -323,6 +323,7 @@ net_4_x_parallel_dirs = \
 	System.Activities \
 	System.Activities.DurableInstancing \
 	System.Web.DataVisualization \
+	System.Device \
 	System.IdentityModel		\
 	System.IdentityModel.Selectors	\
 	System.ServiceModel		\
