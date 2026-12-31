@@ -427,6 +427,9 @@ namespace System.IdentityModel.Tokens
             if (!string.Equals(algorithm, SecurityAlgorithms.RsaSha256Signature))
                 return asymmetricAlgorithm;
 
+#if MONO
+            return asymmetricAlgorithm;
+#else
             RSACryptoServiceProvider rsaCsp = asymmetricAlgorithm as RSACryptoServiceProvider;
             if (rsaCsp == null)
                 return asymmetricAlgorithm;
@@ -448,6 +451,7 @@ namespace System.IdentityModel.Tokens
             }
 
             return rsaCsp;
+#endif
         }
 
         public override bool HasPrivateKey()

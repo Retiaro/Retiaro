@@ -61,6 +61,21 @@ namespace MonoTests.System.IdentityModel.Selectors
 		}
 
 		[Test]
+		public void SignatureFormatter_Sha256 ()
+		{
+			var key = new X509AsymmetricSecurityKey (cert);
+			byte [] hash = SHA256.Create ().ComputeHash (new byte [] { 1, 2, 3 });
+			var formatter = key.GetSignatureFormatter (SecurityAlgorithms.RsaSha256Signature);
+			formatter.SetHashAlgorithm ("SHA256");
+			byte [] signature = formatter.CreateSignature (hash);
+			var deformatter = key.GetSignatureDeformatter (SecurityAlgorithms.RsaSha256Signature);
+			deformatter.SetHashAlgorithm ("SHA256");
+			Assert.IsTrue (deformatter.VerifySignature (hash, signature), "#1");
+			hash [0] ^= 1;
+			Assert.IsFalse (deformatter.VerifySignature (hash, signature), "#2");
+		}
+
+		[Test]
 		[ExpectedException (typeof (NotSupportedException))]
 		public void GetAsymmetricAlgorithmWhereNoPrivKey ()
 		{
