@@ -276,7 +276,7 @@ endif
 #
 ifneq ($(PROFILE_PARALLEL_SUBDIRS),)
 
-dep_dirs = .dep_dirs-$(PROFILE)
+dep_dirs = .dep_dirs-$(PROFILE)$(if $(PROFILE_PLATFORM),-$(PROFILE_PLATFORM))
 
 #
 # This should track dependencies better but the variable can be defined in any
