@@ -256,9 +256,29 @@ namespace System.Web
 		public HttpCookieCollection Cookies {
 			get {
 				if (cookies == null)
-					cookies = new HttpCookieCollection (true, false);
+					cookies = new HttpCookieCollection (this);
 				return cookies;
 			}
+		}
+
+		internal void AddCookiesTo (HttpCookieCollection target)
+		{
+			if (cookies == null)
+				return;
+			for (int i = 0; i < cookies.Count; i++)
+				target.Add (cookies [i]);
+		}
+
+		internal void OnCookieAdded (HttpCookie cookie)
+		{
+			if (context != null && context.Request != null)
+				context.Request.AddResponseCookie (cookie);
+		}
+
+		internal void OnCookiesChanged ()
+		{
+			if (context != null && context.Request != null)
+				context.Request.ResetCookies ();
 		}
 		
 		public int Expires {
@@ -593,6 +613,20 @@ namespace System.Web
 
 		public void ClearHeaders ()
 		{
+			ClearHeadersKeepCookies ();
+			ClearCookies ();
+		}
+
+		internal void ClearCookies ()
+		{
+			if (cookies == null)
+				return;
+			cookies.Clear ();
+			OnCookiesChanged ();
+		}
+
+		internal void ClearHeadersKeepCookies ()
+		{
 			if (headers_sent)
 				throw new HttpException ("headers have been already sent");
 
@@ -861,7 +895,7 @@ namespace System.Web
 				throw new ArgumentException ("Redirect URI cannot contain newline characters.", "url");
 			
 			is_request_being_redirected = true;
-			ClearHeaders ();
+			ClearHeadersKeepCookies ();
 			ClearContent ();
 			
 			StatusCode = code;
@@ -1019,7 +1053,7 @@ namespace System.Web
 
 		public void SetCookie (HttpCookie cookie)
 		{
-			AppendCookie (cookie);
+			Cookies.Set (cookie);
 		}
 
 		public void Write (char ch)

@@ -39,6 +39,7 @@ namespace System.Web
 	public sealed class HttpCookieCollection : NameObjectCollectionBase
 	{
 		private bool auto_fill = false;
+		readonly HttpResponse response;
 
 		[Obsolete ("Don't use this constructor, use the (bool, bool) one, as it's more clear what it does")]
 		internal HttpCookieCollection (HttpResponse Response, bool ReadOnly) : base (StringComparer.OrdinalIgnoreCase)
@@ -53,7 +54,17 @@ namespace System.Web
 			IsReadOnly = read_only;
 		}
 
+		internal HttpCookieCollection (HttpResponse response) : this (true, false)
+		{
+			this.response = response;
+		}
+
 		internal HttpCookieCollection (string cookies) : base (StringComparer.OrdinalIgnoreCase)
+		{
+			AddFromHeader (cookies);
+		}
+
+		internal void AddFromHeader (string cookies)
 		{
 			if (String.IsNullOrEmpty (cookies))
 				return;
@@ -81,6 +92,8 @@ namespace System.Web
 		public void Add (HttpCookie cookie)
 		{
 			BaseAdd (cookie.Name, cookie);
+			if (response != null)
+				response.OnCookieAdded (cookie);
 		}
 
 		public void Clear ()
@@ -109,11 +122,15 @@ namespace System.Web
 		public void Remove (string name)
 		{
 			BaseRemove (name);
+			if (response != null)
+				response.OnCookiesChanged ();
 		}
 
 		public void Set (HttpCookie cookie)
 		{
 			BaseSet (cookie.Name, cookie);
+			if (response != null)
+				response.OnCookiesChanged ();
 		}
 
 		public HttpCookie Get (int index)
@@ -140,6 +157,8 @@ namespace System.Web
 				if (!IsReadOnly && auto_fill && cookie == null) {
 					cookie = new HttpCookie (name);
 					BaseAdd (name, cookie);
+					if (response != null)
+						response.OnCookieAdded (cookie);
 				}
 				return cookie;
 			}

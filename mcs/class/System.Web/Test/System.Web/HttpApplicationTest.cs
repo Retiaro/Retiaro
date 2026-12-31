@@ -90,13 +90,54 @@ namespace MonoTests.System.Web
 			public string Request (string page)
 			{
 				var output = new StringWriter ();
-				HttpRuntime.ProcessRequest (new SimpleWorkerRequest (page, String.Empty, output));
+				HttpRuntime.ProcessRequest (page == null ? new SimpleWorkerRequest ("page", String.Empty, output) : new CookieRequest (page, output));
 				return output.ToString ();
 			}
 
 			public override object InitializeLifetimeService ()
 			{
 				return null;
+			}
+		}
+
+		class CookieRequest : SimpleWorkerRequest
+		{
+			readonly TextWriter output;
+
+			public CookieRequest (string page, TextWriter output) : base (page, String.Empty, output)
+			{
+				this.output = output;
+			}
+
+			public override void SendStatus (int statusCode, string statusDescription)
+			{
+				output.Write (statusCode);
+			}
+
+			public override void SendKnownResponseHeader (int index, string value)
+			{
+				if (index == HeaderSetCookie)
+					output.Write (" " + value);
+			}
+
+			public override void SendResponseFromMemory (byte[] data, int length)
+			{
+			}
+		}
+
+		public class CookiesHandler : IHttpHandler
+		{
+			public bool IsReusable {
+				get { return false; }
+			}
+
+			public void ProcessRequest (HttpContext context)
+			{
+				context.Response.Cookies.Add (new HttpCookie ("A", "1"));
+				if (context.Request.Path == "/redirect")
+					context.Response.Redirect ("/other", false);
+				else
+					throw new ApplicationException ("test");
 			}
 		}
 
@@ -136,8 +177,17 @@ namespace MonoTests.System.Web
 		{
 			string result = RequestPage ("<httpModules><add name='First' type='" + GetTypeName (typeof (FirstModule)) + "'/>"
 				+ "<add name='Second' type='" + GetTypeName (typeof (SecondModule)) + "'/></httpModules>"
-				+ "<httpHandlers><clear/><add verb='*' path='*' type='" + GetTypeName (typeof (ModulesHandler)) + "'/></httpHandlers>", "page");
+				+ "<httpHandlers><clear/><add verb='*' path='*' type='" + GetTypeName (typeof (ModulesHandler)) + "'/></httpHandlers>", null);
 			Assert.AreEqual ("True True True True True", result);
+		}
+
+		[Test]
+		public void Cookies_AfterError ()
+		{
+			string handlers = "<httpHandlers><clear/><add verb='*' path='*' type='" + GetTypeName (typeof (CookiesHandler)) + "'/></httpHandlers>";
+			Assert.AreEqual ("500", RequestPage (handlers, "error"), "#1");
+			Assert.AreEqual ("302 A=1; path=/", RequestPage (handlers, "redirect"), "#2");
+			Assert.AreEqual ("302 A=1; path=/", RequestPage (handlers + "<customErrors mode='On' defaultRedirect='/other'/>", "error"), "#3");
 		}
 	}
 }

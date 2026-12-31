@@ -204,7 +204,7 @@ namespace System.Web.Caching
 				}
 			}
 			
-			response.ClearHeaders ();
+			response.ClearHeadersKeepCookies ();
 			response.SetCachedHeaders (c.Headers);
 			response.StatusCode = c.StatusCode;
 			response.StatusDescription = c.StatusDescription;

@@ -604,6 +604,26 @@ namespace MonoTests.System.Web {
 			Assert.AreEqual ("text/html; charset=utf-8", known.Value, "#C3");
 		}
 
+		[Test]
+		public void Cookies_InRequest ()
+		{
+			FakeHttpWorkerRequest2 f;
+			HttpContext c = Cook (2, out f);
+
+			c.Response.Cookies.Add (new HttpCookie ("A", "1"));
+			Assert.AreEqual ("1", c.Request.Cookies ["A"].Value, "#1");
+			c.Response.Cookies.Set (new HttpCookie ("B", "2"));
+			Assert.AreEqual ("2", c.Request.Cookies ["B"].Value, "#2");
+			c.Response.SetCookie (new HttpCookie ("B", "3"));
+			Assert.AreEqual ("3", c.Request.Cookies ["B"].Value, "#3");
+			Assert.AreEqual (2, c.Response.Cookies.Count, "#4");
+			c.Response.Cookies.Remove ("A");
+			Assert.IsNull (c.Request.Cookies ["A"], "#5");
+			c.Response.ClearHeaders ();
+			Assert.AreEqual (0, c.Response.Cookies.Count, "#6");
+			Assert.IsNull (c.Request.Cookies ["B"], "#7");
+		}
+
 		[Test] // bug #485557
 		[Category ("NotWorking")] // bug #488702
 		public void ClearHeaders ()

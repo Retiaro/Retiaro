@@ -90,6 +90,7 @@ namespace System.Web
 		Stream filter;
 		HttpCookieCollection cookies;
         	HttpCookieCollection cookies_unvalidated;
+		int header_cookies_count;
 		string http_method;
 
 		WebROCollection form;
@@ -437,16 +438,32 @@ namespace System.Web
 		internal HttpCookieCollection CookiesNoValidation {
 			get {
 				if (cookies_unvalidated == null) {
-					if (worker_request == null) {
-						cookies_unvalidated = new HttpCookieCollection ();
-					} else {
-						string cookie_hv = worker_request.GetKnownRequestHeader (HttpWorkerRequest.HeaderCookie);
-						cookies_unvalidated = new HttpCookieCollection (cookie_hv);
-					}
+					cookies_unvalidated = new HttpCookieCollection ();
+					ResetCookies ();
 				}
 
 				return cookies_unvalidated;
 			}
+		}
+
+		internal void AddResponseCookie (HttpCookie cookie)
+		{
+			if (cookies_unvalidated != null)
+				cookies_unvalidated.Add (cookie);
+			all_params = null;
+		}
+
+		internal void ResetCookies ()
+		{
+			if (cookies_unvalidated == null)
+				return;
+			cookies_unvalidated.Clear ();
+			if (worker_request != null)
+				cookies_unvalidated.AddFromHeader (worker_request.GetKnownRequestHeader (HttpWorkerRequest.HeaderCookie));
+			header_cookies_count = cookies_unvalidated.Count;
+			if (context != null && context.Response != null)
+				context.Response.AddCookiesTo (cookies_unvalidated);
+			all_params = null;
 		}
 
 		public HttpCookieCollection Cookies {
@@ -461,7 +478,7 @@ namespace System.Web
 					// Setting this before calling the validator prevents
 					// possible endless recursion
 					checked_cookies = true;
-					ValidateCookieCollection (cookies);
+					ValidateCookieCollection (cookies, header_cookies_count);
 				}
 
 				return cookies;
@@ -1879,12 +1896,12 @@ namespace System.Web
 		{
 			throw new PlatformNotSupportedException ("This method is not supported.");
 		}
-		static void ValidateCookieCollection (HttpCookieCollection cookies)
+		static void ValidateCookieCollection (HttpCookieCollection cookies, int count)
 		{
 			if (cookies == null)
 				return;
 		
-			int size = cookies.Count;
+			int size = Math.Min (count, cookies.Count);
 			HttpCookie cookie;
 			RequestValidator validator = RequestValidator.Current;
 			int validationFailureIndex;

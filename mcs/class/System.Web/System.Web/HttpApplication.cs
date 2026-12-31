@@ -1072,7 +1072,7 @@ namespace System.Web
 				HttpResponse response = context.Response;
 
 				if (!response.HeadersSent){
-					response.ClearHeaders ();
+					response.ClearHeadersKeepCookies ();
 					response.ClearContent ();
 
 					if (error is HttpException){
@@ -1082,9 +1082,10 @@ namespace System.Web
 						response.StatusCode = 500;
 					}
 					HttpException httpEx = (HttpException) error;
-					if (!RedirectCustomError (ref httpEx))
+					if (!RedirectCustomError (ref httpEx)) {
+						response.ClearCookies ();
 						FinalErrorWrite (response, httpEx.GetHtmlErrorMessage ());
-					else
+					} else
 						response.Flush (true);
 				} else {
 					if (!(error is HttpException))
