@@ -1252,6 +1252,7 @@ System.Web.Configuration_2.0/HttpCapabilitiesDefaultProvider.cs
 System.Web.Compilation/RouteUrlExpressionBuilder.cs
 System.Web.Compilation/RouteValueExpressionBuilder.cs
 System.Web.Security/MachineKey.cs
+System.Web.Security/MachineKeySectionCryptoProvider.cs
 System.Web.Security/MachineKeyProtection.cs
 ../referencesource/System.Web/State/SessionStateBehavior.cs
 ../referencesource/System.Web/UI/ClientIDMode.cs
@@ -1450,4 +1451,15 @@ ReferenceSources/SR.cs
 ../referencesource/System.Web/UI/WebControls/IWizardSideBarListControl.cs
 ../referencesource/System.Web/UI/WebControls/WizardSideBarListControlItemEventArgs.cs
 ../referencesource/System.Web/UI/WebControls/WizardSideBarListControlItem.cs
+../referencesource/System.Web/Security/Cryptography/CryptoAlgorithms.cs
+../referencesource/System.Web/Security/Cryptography/CryptographicKey.cs
+../referencesource/System.Web/Security/Cryptography/CryptoUtil.cs
+../referencesource/System.Web/Security/Cryptography/HomogenizingCryptoServiceWrapper.cs
+../referencesource/System.Web/Security/Cryptography/ICryptoAlgorithmFactory.cs
 ../referencesource/System.Web/Security/Cryptography/ICryptoService.cs
+../referencesource/System.Web/Security/Cryptography/IMasterKeyProvider.cs
+../referencesource/System.Web/Security/Cryptography/KeyDerivationFunction.cs
+../referencesource/System.Web/Security/Cryptography/NetFXCryptoService.cs
+../referencesource/System.Web/Security/Cryptography/Purpose.cs
+../referencesource/System.Web/Security/Cryptography/SP800_108.cs
+../referencesource/System.Web/Util/HttpEncoderUtility.cs

@@ -42,6 +42,7 @@ namespace System.Web.Configuration
 
 		static string keyEncryption;
 		static string keyValidation;
+		static readonly byte[][] memoryKeys = new byte [2][];
 		
 		static MachineKeyRegistryStorage ()
 		{
@@ -74,7 +75,7 @@ namespace System.Web.Configuration
 			}
 
 			if (key == null)
-				return null;
+				return memoryKeys [(int) kt];
 			
 			object o = null;
 
@@ -129,8 +130,10 @@ namespace System.Web.Configuration
 					throw new ArgumentException ("Unknown key type.");
 			}
 
-			if (key == null)
+			if (key == null) {
+				memoryKeys [(int) kt] = buf;
 				return;
+			}
 
 			try {
 				using (RegistryKey rk = OpenRegistryKey (key, true)) {

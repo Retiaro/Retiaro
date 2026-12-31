@@ -198,5 +198,48 @@ namespace MonoTests.System.Web.Security
 				MachineKey.Unprotect (encryptedBytes, oneUsage), 
 				"Single purpose working when multiple supplied");
 		}
+
+		[Test]
+		public void Unprotect_Modified ()
+		{
+			var purposes = new [] { "usage1", "usage2" };
+			var plain = Encoding.ASCII.GetBytes ("asfgasd43tqrt4");
+			var data = MachineKey.Protect (plain, purposes);
+
+			Assert.AreEqual (64, data.Length, "Length");
+			for (int i = 0; i < data.Length; i++) {
+				var modified = (byte[]) data.Clone ();
+				modified [i] ^= 1;
+				Assert.Throws<CryptographicException> (() => MachineKey.Unprotect (modified, purposes), "Byte " + i);
+			}
+			for (int i = 0; i < data.Length; i++) {
+				var truncated = new byte [i];
+				Array.Copy (data, truncated, i);
+				Assert.Throws<CryptographicException> (() => MachineKey.Unprotect (truncated, purposes), "Length " + i);
+			}
+			Assert.AreEqual (plain, MachineKey.Unprotect (data, purposes), "Unmodified");
+		}
+
+		[Test]
+		public void Protect_Purposes ()
+		{
+			var plain = new byte [] { 1, 2, 3 };
+
+			Assert.AreEqual (plain, MachineKey.Unprotect (MachineKey.Protect (plain, null), null), "null");
+			Assert.AreEqual (plain, MachineKey.Unprotect (MachineKey.Protect (plain), null), "none");
+			Assert.AreEqual (0, MachineKey.Unprotect (MachineKey.Protect (new byte [0], "a"), "a").Length, "Empty data");
+
+			var data = MachineKey.Protect (plain, "a", "b");
+			Assert.Throws<CryptographicException> (() => MachineKey.Unprotect (data, "a;b"), "Joined");
+			Assert.Throws<CryptographicException> (() => MachineKey.Unprotect (data, "b", "a"), "Order");
+			Assert.AreNotEqual (data, MachineKey.Protect (plain, "a", "b"), "Random");
+
+			foreach (var purpose in new [] { null, "", " " }) {
+				var e = Assert.Throws<ArgumentException> (() => MachineKey.Protect (plain, "a", purpose), "Protect");
+				Assert.AreEqual ("purposes", e.ParamName, "Protect");
+				e = Assert.Throws<ArgumentException> (() => MachineKey.Unprotect (data, "a", purpose), "Unprotect");
+				Assert.AreEqual ("purposes", e.ParamName, "Unprotect");
+			}
+		}
 	}
 }

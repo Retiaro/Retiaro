@@ -28,6 +28,7 @@
 
 using System;
 using System.Configuration;
+using System.IO;
 using System.Web.Configuration;
 using NUnit.Framework;
 
@@ -160,6 +161,42 @@ namespace MonoTests.System.Web.Configuration {
 			// looks like the problem is found (much) later
 			Assert.AreEqual (MachineKeyValidation.Custom, section.Validation, "after");
 			Assert.AreEqual ("alg:UnexistingType", section.ValidationAlgorithm, "ValidationAlgorithm");
+		}
+
+		static MachineKeySection Load (string attributes)
+		{
+			string file = Path.GetTempFileName ();
+			try {
+				File.WriteAllText (file, "<configuration><system.web><machineKey " + attributes + " /></system.web></configuration>");
+				var map = new ExeConfigurationFileMap { ExeConfigFilename = file };
+				var config = ConfigurationManager.OpenMappedExeConfiguration (map, ConfigurationUserLevel.None);
+				return (MachineKeySection) config.GetSection ("system.web/machineKey");
+			} finally {
+				File.Delete (file);
+			}
+		}
+
+		[Test]
+		public void Validation_FromFile ()
+		{
+			Assert.AreEqual (MachineKeyValidation.SHA1, Load ("validation='SHA1'").Validation, "SHA1");
+			Assert.AreEqual (MachineKeyValidation.TripleDES, Load ("validation='3DES'").Validation, "3DES");
+			Assert.AreEqual (MachineKeyValidation.Custom, Load ("validation='alg:HMACSHA512'").Validation, "alg");
+			Assert.AreEqual (MachineKeyValidation.HMACSHA256, Load ("").Validation, "Default");
+		}
+
+		[Test]
+		public void Framework45_FromFile ()
+		{
+			MachineKeySection section = Load ("compatibilityMode='Framework45' applicationName=' name ' dataProtectorType='type'");
+			Assert.AreEqual (MachineKeyCompatibilityMode.Framework45, section.CompatibilityMode, "CompatibilityMode");
+			Assert.AreEqual ("name", section.ApplicationName, "ApplicationName");
+			Assert.AreEqual ("type", section.DataProtectorType, "DataProtectorType");
+
+			section = Load ("");
+			Assert.AreEqual (MachineKeyCompatibilityMode.Framework20SP1, section.CompatibilityMode, "CompatibilityMode default");
+			Assert.AreEqual ("", section.ApplicationName, "ApplicationName default");
+			Assert.AreEqual ("", section.DataProtectorType, "DataProtectorType default");
 		}
 	}
 }

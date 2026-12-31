@@ -44,9 +44,12 @@ namespace System.Web.Configuration {
 		static ConfigurationProperty decryptionKeyProp;
 		static ConfigurationProperty validationProp;
 		static ConfigurationProperty validationKeyProp;
+		static ConfigurationProperty dataProtectorTypeProp;
+		static ConfigurationProperty applicationNameProp;
+		static ConfigurationProperty compatibilityModeProp;
 		static ConfigurationPropertyCollection properties;
 		static MachineKeyValidationConverter converter = new MachineKeyValidationConverter ();
-		MachineKeyValidation validation;
+		static readonly object autoGenerateLock = new object ();
 
 		static MachineKeySection ()
 		{
@@ -66,6 +69,14 @@ namespace System.Web.Configuration {
 								       PropertyHelper.WhiteSpaceTrimStringConverter,
 								       PropertyHelper.NonEmptyStringValidator,
 								       ConfigurationPropertyOptions.None);
+			dataProtectorTypeProp = new ConfigurationProperty ("dataProtectorType", typeof (string), "",
+									   PropertyHelper.WhiteSpaceTrimStringConverter, null,
+									   ConfigurationPropertyOptions.None);
+			applicationNameProp = new ConfigurationProperty ("applicationName", typeof (string), "",
+									 PropertyHelper.WhiteSpaceTrimStringConverter, null,
+									 ConfigurationPropertyOptions.None);
+			compatibilityModeProp = new ConfigurationProperty ("compatibilityMode", typeof (MachineKeyCompatibilityMode),
+									   MachineKeyCompatibilityMode.Framework20SP1);
 
 			properties = new ConfigurationPropertyCollection ();
 
@@ -73,20 +84,34 @@ namespace System.Web.Configuration {
 			properties.Add (decryptionKeyProp);
 			properties.Add (validationProp);
 			properties.Add (validationKeyProp);
-
-			Config.AutoGenerate (MachineKeyRegistryStorage.KeyType.Encryption);
-			Config.AutoGenerate (MachineKeyRegistryStorage.KeyType.Validation);
+			properties.Add (dataProtectorTypeProp);
+			properties.Add (applicationNameProp);
+			properties.Add (compatibilityModeProp);
 		}
 
 		public MachineKeySection ()
 		{
-			// get DefaultValue from ValidationAlgorithm
-			validation = (MachineKeyValidation) converter.ConvertFrom (null, null, ValidationAlgorithm);
 		}
 
-		[MonoTODO]
+		[MonoTODO ("Only MachineKey.Protect uses the format of Framework45")]
+		[ConfigurationProperty ("compatibilityMode", DefaultValue = MachineKeyCompatibilityMode.Framework20SP1)]
 		public MachineKeyCompatibilityMode CompatibilityMode {
-			get; set;
+			get { return (MachineKeyCompatibilityMode) base [compatibilityModeProp]; }
+			set { base [compatibilityModeProp] = value; }
+		}
+
+		[TypeConverter (typeof (WhiteSpaceTrimStringConverter))]
+		[ConfigurationProperty ("dataProtectorType", DefaultValue = "")]
+		public string DataProtectorType {
+			get { return (string) base [dataProtectorTypeProp]; }
+			set { base [dataProtectorTypeProp] = value; }
+		}
+
+		[TypeConverter (typeof (WhiteSpaceTrimStringConverter))]
+		[ConfigurationProperty ("applicationName", DefaultValue = "")]
+		public string ApplicationName {
+			get { return (string) base [applicationNameProp]; }
+			set { base [applicationNameProp] = value; }
 		}
 
 		protected internal override void Reset (ConfigurationElement parentElement)
@@ -122,7 +147,12 @@ namespace System.Web.Configuration {
 
 		// property exists for backward compatibility
 		public MachineKeyValidation Validation {
-			get { return validation; }
+			get {
+				string algorithm = ValidationAlgorithm;
+				if (algorithm.StartsWith ("alg:"))
+					return MachineKeyValidation.Custom;
+				return (MachineKeyValidation) converter.ConvertFrom (null, null, algorithm);
+			}
 			set {
 				if (value == MachineKeyValidation.Custom)
 					throw new ArgumentException ();
@@ -142,10 +172,8 @@ namespace System.Web.Configuration {
 				if (value == null)
 					return;
 
-				if (value.StartsWith ("alg:"))
-					validation = MachineKeyValidation.Custom;
-				else
-					validation = (MachineKeyValidation) converter.ConvertFrom (null, null, value);
+				if (!value.StartsWith ("alg:"))
+					converter.ConvertFrom (null, null, value);
 
 				base[validationProp] = value;
 			}
@@ -264,6 +292,13 @@ namespace System.Web.Configuration {
 		}
 
 		byte[] AutoGenerate (MachineKeyRegistryStorage.KeyType type)
+		{
+			lock (autoGenerateLock) {
+				return RetrieveOrGenerate (type);
+			}
+		}
+
+		byte[] RetrieveOrGenerate (MachineKeyRegistryStorage.KeyType type)
 		{
 			byte[] key = null;
 			try {
