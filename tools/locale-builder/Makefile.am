@@ -29,7 +29,7 @@ locale_builder_sources = Driver.cs		\
 			 TextInfoEntry.cs	\
 			 Entry.cs
 
-EXTRA_DIST = $(locale_builder_sources) lcids.xml
+EXTRA_DIST = $(locale_builder_sources) lcids.xml windows-number-formats.txt
 
 locale-builder.exe: $(locale_builder_sources)
 	$(MCS) $(MCSFLAGS) /out:$@ $^

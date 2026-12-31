@@ -16,6 +16,10 @@
 	extracted from National Language Support (NLS) API Reference.
 	http://msdn.microsoft.com/en-us/goglobal/bb896001.aspx
 
+	windows-number-formats.txt has the separators, currency symbols and NaN symbols of .NET
+	Framework 4.8.1 on Windows 11 for the cultures where CLDR differs. They replace the CLDR
+	values.
+
 * generated file
 
 	culture-info-table.h contains the following sections:

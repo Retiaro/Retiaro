@@ -688,6 +688,8 @@ namespace Mono.Tools.LocaleBuilder
 				}
 			}
 
+			SetWindowsNumberFormats ();
+
 			if (OutputCompare)
 				Print ();
 
@@ -1208,18 +1210,6 @@ namespace Mono.Tools.LocaleBuilder
 					}
 				}
 				*/
-				el = node.SelectSingleNode ("infinity");
-
-				// We cannot use the value from CLDR because many broken
-				// .NET serializers (e.g. JSON) use text value of NegativeInfinity
-				// and different value would break interoperability with .NET
-				var inf = GetInfinitySymbol (ci);
-				if (inf != null)
-					ni.InfinitySymbol = inf;
-				else if (el != null && el.InnerText != "∞") {
-					ni.InfinitySymbol = el.InnerText;
-				}
-
 				el = node.SelectSingleNode ("perMille");
 				if (el != null)
 					ni.PerMilleSymbol = el.InnerText;
@@ -1248,48 +1238,37 @@ namespace Mono.Tools.LocaleBuilder
 			}
 		}
 
-		string GetInfinitySymbol (CultureInfoEntry ci)
+		void SetWindowsNumberFormats ()
 		{
-			// TODO: Add more
-			switch (ci.TwoLetterISOLanguageName) {
-				case "ca":
-					return "Infinit";
-				case "cs":
-				case "sk":
-					return "+nekonečno";
-				case "de":
-					return "+unendlich";
-				case "el":
-					return "Άπειρο";
-				case "es":
-				case "gl":
-					return "Infinito";
-				case "it":
-				case "pt":
-					return "+Infinito";
-				case "nl":
-					return "oneindig";
-				case "fr":
-				case "tzm":
-					return "+Infini";
-				case "pl":
-					return "+nieskończoność";
-				case "ru":
-			 	case "tg":
-					return "бесконечность";
-				case "sl":
-					return "neskončnost";
-				case "rm":
-					return "+infinit";
-				case "lv":
-					return "bezgalība";
-				case "lt":
-					return "begalybė";
-				case "eu":
-					return "Infinitu";
+			foreach (var line in File.ReadAllLines ("windows-number-formats.txt")) {
+				var fields = line.Split ('|');
+				var nfe = cultures.Single (l => l.Name == fields [0]).NumberFormatEntry;
+				foreach (var field in fields.Skip (1)) {
+					var value = Regex.Unescape (field.Substring (field.IndexOf ('=') + 1));
+					switch (field.Substring (0, field.IndexOf ('='))) {
+					case "ng":
+						nfe.NumberGroupSeparator = value;
+						break;
+					case "nd":
+						nfe.NumberDecimalSeparator = value;
+						break;
+					case "cg":
+						nfe.CurrencyGroupSeparator = value;
+						break;
+					case "cd":
+						nfe.CurrencyDecimalSeparator = value;
+						break;
+					case "cs":
+						nfe.CurrencySymbol = value;
+						break;
+					case "nan":
+						nfe.NaNSymbol = value;
+						break;
+					default:
+						throw new ApplicationException (line);
+					}
+				}
 			}
-
-			return null;
 		}
 
 		static string ConvertDatePatternFormat (string format)
