@@ -2658,7 +2658,7 @@ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 					mono_mb_emit_ldloc (mb, src_var);
 					mono_mb_emit_ldloc (mb, index_var);
 					mono_mb_emit_byte (mb, CEE_LDELEM_REF);
-					if (mono_marshal_need_free (m_class_get_byval_arg (eklass), m->piinfo, spec) || (!t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT)))
+					if ((!t->byref && (t->type == MONO_TYPE_SZARRAY || (t->attrs & PARAM_ATTRIBUTE_OUT))) || mono_marshal_need_free (m_class_get_byval_arg (eklass), m->piinfo, spec))
 						mono_mb_emit_icall_id (mb, conv_to_icall_copy (conv, &stind_op));
 					else
 						mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
@@ -2739,7 +2739,7 @@ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 		gboolean need_convert, need_free;
 		/* Unicode character arrays are implicitly marshalled as [Out] under MS.NET */
 		need_convert = ((eklass == mono_defaults.char_class) && (encoding == MONO_NATIVE_LPWSTR)) || (eklass == mono_class_try_get_stringbuilder_class ()) || (t->attrs & PARAM_ATTRIBUTE_OUT);
-		need_free = mono_marshal_need_free (m_class_get_byval_arg (eklass), m->piinfo, spec);
+		need_free = (eklass == mono_defaults.string_class && !t->byref) || mono_marshal_need_free (m_class_get_byval_arg (eklass), m->piinfo, spec);
 
 		if (need_convert || need_free) {
 			guint32 label1, label2, label3;
@@ -2819,7 +2819,6 @@ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 
 					mono_mb_emit_icall_id (mb, conv_to_icall (conv, NULL));
 					mono_mb_emit_byte (mb, CEE_STELEM_REF);
-					need_free = TRUE;
 				}
 
 				if (need_free) {
@@ -5397,6 +5396,8 @@ emit_marshal_string_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 	MonoMethodBuilder *mb = m->mb;
 	MonoMarshalNative encoding = mono_marshal_get_string_encoding (m->piinfo, spec);
 	MonoMarshalConv conv = mono_marshal_get_string_to_ptr_conv (m->piinfo, spec);
+	/* The conversion gives the address of the characters inside the managed string */
+	gboolean const is_utf16 = conv != MONO_MARSHAL_CONV_INVALID && conv_to_icall (conv, NULL) == MONO_JIT_ICALL_mono_marshal_string_to_utf16;
 	gboolean need_free;
 
 	MonoType *int_type = mono_get_int_type ();
@@ -5407,7 +5408,7 @@ emit_marshal_string_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 		conv_arg = mono_mb_add_local (mb, int_type);
 
 		if (t->byref) {
-			if (t->attrs & PARAM_ATTRIBUTE_OUT)
+			if (!is_in (t))
 				break;
 
 			mono_mb_emit_ldarg (mb, argnum);
@@ -5420,13 +5421,22 @@ emit_marshal_string_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 			char *msg = g_strdup_printf ("string marshalling conversion %d not implemented", encoding);
 			mono_mb_emit_exception_marshal_directive (mb, msg);
 		} else {
-			mono_mb_emit_icall_id (mb, conv_to_icall (conv, NULL));
+			mono_mb_emit_icall_id (mb, t->byref ? conv_to_icall_copy (conv, NULL) : conv_to_icall (conv, NULL));
 
+			if (t->byref && is_utf16 && !is_out (t)) {
+				/* The slot for the copy is the next temporary created after conv_arg, see the CONV_OUT code */
+				int const copy = mono_mb_add_local (mb, int_type);
+				g_assert (copy == conv_arg + 1);
+				mono_mb_emit_byte (mb, CEE_DUP);
+				mono_mb_emit_stloc (mb, copy);
+			}
 			mono_mb_emit_stloc (mb, conv_arg);
 		}
 		break;
 
-	case MARSHAL_ACTION_CONV_OUT:
+	case MARSHAL_ACTION_CONV_OUT: {
+		int to_free = conv_arg;
+
 		conv = mono_marshal_get_ptr_to_string_conv (m->piinfo, spec, &need_free);
 		if (conv == MONO_MARSHAL_CONV_INVALID) {
 			char *msg = g_strdup_printf ("string marshalling conversion %d not implemented", encoding);
@@ -5460,20 +5470,34 @@ emit_marshal_string_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 			mono_mb_emit_managed_call (mb, m, NULL);
 			mono_mb_emit_icall (mb, mono_string_new_len_wrapper);
 			mono_mb_emit_byte (mb, CEE_STIND_REF);
-		} else if (t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT || !(t->attrs & PARAM_ATTRIBUTE_IN))) {
+		} else if (t->byref && is_out (t)) {
 			int stind_op;
+			int pos = 0;
+
+			/* .NET Framework leaves the managed string alone if native code sets a UTF-16 string to null */
+			if (is_utf16 && is_in (t)) {
+				mono_mb_emit_ldloc (mb, conv_arg);
+				pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
+			}
 			mono_mb_emit_ldarg (mb, argnum);
 			mono_mb_emit_ldloc (mb, conv_arg);
 			mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
 			mono_mb_emit_byte (mb, stind_op);
+			if (pos)
+				mono_mb_patch_branch (mb, pos);
+			need_free = TRUE;
+		} else if (t->byref && is_utf16) {
+			/* free the copy, not what native code put in its place */
+			to_free = conv_arg + 1;
 			need_free = TRUE;
 		}
 
 		if (need_free) {
-			mono_mb_emit_ldloc (mb, conv_arg);
+			mono_mb_emit_ldloc (mb, to_free);
 			emit_string_free_icall (mb, conv);
 		}
 		break;
+	}
 
 	case MARSHAL_ACTION_PUSH:
 		if (t->byref && encoding != MONO_NATIVE_VBBYREFSTR)
@@ -5506,10 +5530,8 @@ emit_marshal_string_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 
 		*conv_arg_type = int_type;
 
-		if (t->byref) {
-			if (t->attrs & PARAM_ATTRIBUTE_OUT)
-				break;
-		}
+		if (t->byref && !is_in (t))
+			break;
 
 		conv = mono_marshal_get_ptr_to_string_conv (m->piinfo, spec, &need_free);
 		if (conv == MONO_MARSHAL_CONV_INVALID) {
@@ -5526,12 +5548,18 @@ emit_marshal_string_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 		break;
 
 	case MARSHAL_ACTION_MANAGED_CONV_OUT:
-		if (t->byref) {
+		if (t->byref && is_out (t)) {
 			if (conv_arg) {
 				int stind_op;
 				mono_mb_emit_ldarg (mb, argnum);
 				mono_mb_emit_ldloc (mb, conv_arg);
 				mono_mb_emit_icall_id (mb, conv_to_icall_copy (conv, &stind_op));
+				if (is_in (t) && encoding != MONO_NATIVE_VBBYREFSTR) {
+					/* free the string of the caller */
+					mono_mb_emit_ldarg (mb, argnum);
+					mono_mb_emit_byte (mb, CEE_LDIND_I);
+					emit_string_free_icall (mb, mono_marshal_get_ptr_to_string_conv (m->piinfo, spec, &need_free));
+				}
 				mono_mb_emit_byte (mb, stind_op);
 			}
 		}
@@ -6642,7 +6670,7 @@ emit_managed_wrapper_ilgen (MonoMethodBuilder *mb, MonoMethodSignature *invoke_s
 		MarshalAction action = MARSHAL_ACTION_MANAGED_CONV_IN;
 
 		/* The [In] and [Out] information is encoded in the delegate signature */
-		if (t->byref && t->type == MONO_TYPE_VALUETYPE)
+		if (t->byref && (t->type == MONO_TYPE_VALUETYPE || (t->type == MONO_TYPE_STRING && !(mspecs [i + 1] && mspecs [i + 1]->native == MONO_NATIVE_CUSTOM))))
 			t = invoke_sig->params [i];
 
 		switch (t->type) {
@@ -6769,11 +6797,11 @@ emit_managed_wrapper_ilgen (MonoMethodBuilder *mb, MonoMethodSignature *invoke_s
 		else if (t->byref) {
 			switch (t->type) {
 			case MONO_TYPE_VALUETYPE:
+			case MONO_TYPE_STRING:
 				mono_emit_marshal (m, i, invoke_sig->params [i], mspecs [i + 1], tmp_locals [i], NULL, MARSHAL_ACTION_MANAGED_CONV_OUT);
 				break;
 			case MONO_TYPE_CLASS:
 			case MONO_TYPE_OBJECT:
-			case MONO_TYPE_STRING:
 			case MONO_TYPE_BOOLEAN:
 			case MONO_TYPE_SZARRAY:
 				mono_emit_marshal (m, i, t, mspecs [i + 1], tmp_locals [i], NULL, MARSHAL_ACTION_MANAGED_CONV_OUT);

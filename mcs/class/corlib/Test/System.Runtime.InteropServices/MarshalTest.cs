@@ -1830,12 +1830,8 @@ namespace MonoTests.System.Runtime.InteropServices
 			CheckInOutStringArray ((callback, strings) => CallWindowProcT (callback, IntPtr.Zero, 0, IntPtr.Zero, strings), "LPTStr");
 		}
 
-		[Test]
-		public void InStringArray ()
+		static void CheckInStringArray (Action<PointerCallback, string[]> call, string message)
 		{
-			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
-				Assert.Ignore ("CallWindowProc needs Windows.");
-
 			string value = new string ("tools".ToCharArray ());
 			var strings = new string[] { value, value, null };
 			string received = null;
@@ -1851,10 +1847,320 @@ namespace MonoTests.System.Runtime.InteropServices
 				}
 				return IntPtr.Zero;
 			};
-			CallWindowProcIn (callback, IntPtr.Zero, 0, IntPtr.Zero, strings);
-			Assert.AreEqual ("tools,tools", received, "#1");
-			Assert.IsTrue (copied, "#2");
-			Assert.AreEqual (new string[] { "tools", "tools", null }, strings, "#3");
+			call (callback, strings);
+			Assert.AreEqual ("tools,tools", received, message + " received");
+			Assert.IsTrue (copied, message + " copied");
+			Assert.AreEqual (new string[] { "tools", "tools", null }, strings, message + " unchanged");
+		}
+
+		[Test]
+		public void InStringArray ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			CheckInStringArray ((callback, strings) => CallWindowProcIn (callback, IntPtr.Zero, 0, IntPtr.Zero, strings), "[In] LPTStr");
+			CheckInStringArray ((callback, strings) => CallWithStringsW (callback, IntPtr.Zero, 0, IntPtr.Zero, strings), "[In] LPWStr");
+			CheckInStringArray ((callback, strings) => CallWithPlainStringsW (callback, IntPtr.Zero, 0, IntPtr.Zero, strings), "LPWStr");
+		}
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate IntPtr InRefStringCallback (IntPtr hwnd, int msg, IntPtr wParam, [In, MarshalAs (UnmanagedType.LPWStr)] ref string text);
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate IntPtr InOutRefStringCallback (IntPtr hwnd, int msg, IntPtr wParam, [In, Out, MarshalAs (UnmanagedType.LPWStr)] ref string text);
+
+		[DllImport ("user32")]
+		static extern IntPtr CallWindowProcW (InRefStringCallback callback, IntPtr hwnd, int msg, IntPtr wParam, ref IntPtr text);
+
+		[DllImport ("user32")]
+		static extern IntPtr CallWindowProcW (InOutRefStringCallback callback, IntPtr hwnd, int msg, IntPtr wParam, ref IntPtr text);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallWithRefW (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [MarshalAs (UnmanagedType.LPWStr)] ref string text);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallWithRefT (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [MarshalAs (UnmanagedType.LPTStr)] ref string text);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallWithInOutRefW (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [In, Out, MarshalAs (UnmanagedType.LPWStr)] ref string text);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallWithInRefW (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [In, MarshalAs (UnmanagedType.LPWStr)] ref string text);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallWithInRefT (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [In, MarshalAs (UnmanagedType.LPTStr)] ref string text);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcA")]
+		static extern IntPtr CallWithInOutRefA (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [In, Out, MarshalAs (UnmanagedType.LPStr)] ref string text);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallWithStringsW (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [In, MarshalAs (UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] strings);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallWithPlainStringsW (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [MarshalAs (UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] strings);
+
+		[DllImport ("kernel32")]
+		static extern bool IsBadReadPtr (IntPtr address, UIntPtr size);
+
+		delegate IntPtr RefStringCall (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, ref string text);
+
+		static readonly PointerCallback leaveText = delegate { return IntPtr.Zero; };
+
+		static readonly PointerCallback writeText = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr cell) {
+			Marshal.WriteInt16 (Marshal.ReadIntPtr (cell), 'X');
+			return IntPtr.Zero;
+		};
+
+		static readonly PointerCallback clearText = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr cell) {
+			Marshal.WriteIntPtr (cell, IntPtr.Zero);
+			return IntPtr.Zero;
+		};
+
+		static void CheckCopiedString (RefStringCall call, string value, string message)
+		{
+			string text = value;
+			bool copied = false;
+			GCHandle handle = GCHandle.Alloc (value, GCHandleType.Pinned);
+			PointerCallback look = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr cell) {
+				IntPtr received = Marshal.ReadIntPtr (cell);
+				copied = received != IntPtr.Zero && received != handle.AddrOfPinnedObject ();
+				if (!copied)
+					Marshal.WriteIntPtr (cell, IntPtr.Zero);
+				return IntPtr.Zero;
+			};
+			call (look, IntPtr.Zero, 0, IntPtr.Zero, ref text);
+			handle.Free ();
+			Assert.IsTrue (copied, message + " copied");
+		}
+
+		static void CheckRefString (RefStringCall call, string message)
+		{
+			string value = new string ("tools".ToCharArray ()), text = value, received = null;
+
+			CheckCopiedString (call, value, message);
+
+			call (writeText, IntPtr.Zero, 0, IntPtr.Zero, ref text);
+			Assert.AreEqual ("tools", value, message + " managed string");
+			Assert.AreEqual ("Xools", text, message + " written");
+
+			PointerCallback replace = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr cell) {
+				IntPtr old = Marshal.ReadIntPtr (cell);
+				received = Marshal.PtrToStringUni (old);
+				Marshal.FreeCoTaskMem (old);
+				Marshal.WriteIntPtr (cell, Marshal.StringToCoTaskMemUni ("second"));
+				return IntPtr.Zero;
+			};
+			text = value;
+			call (replace, IntPtr.Zero, 0, IntPtr.Zero, ref text);
+			Assert.AreEqual ("tools", received, message + " received");
+			Assert.AreEqual ("second", text, message + " replaced");
+
+			text = value;
+			call (clearText, IntPtr.Zero, 0, IntPtr.Zero, ref text);
+			Assert.AreEqual ("tools", text, message + " cleared");
+
+			foreach (string s in new string[] { value, "", null }) {
+				text = s;
+				call (leaveText, IntPtr.Zero, 0, IntPtr.Zero, ref text);
+				Assert.AreEqual (s, text, message + " unchanged");
+			}
+		}
+
+		[Test]
+		public void RefStringParameter ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			CheckRefString (CallWithRefW, "LPWStr");
+			CheckRefString (CallWithRefT, "LPTStr");
+			CheckRefString (CallWithInOutRefW, "[In, Out] LPWStr");
+		}
+
+		[Test]
+		public void InOutRefAnsiString ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			string text = "tools", received = null;
+			PointerCallback read = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr cell) {
+				received = Marshal.PtrToStringAnsi (Marshal.ReadIntPtr (cell));
+				return IntPtr.Zero;
+			};
+			CallWithInOutRefA (read, IntPtr.Zero, 0, IntPtr.Zero, ref text);
+			Assert.AreEqual ("tools", received, "#1");
+			Assert.AreEqual ("tools", text, "#2");
+		}
+
+		static void CheckInRefString (RefStringCall call, string message)
+		{
+			string value = new string ("tools".ToCharArray ()), text = value;
+			IntPtr other = Marshal.StringToCoTaskMemUni ("other");
+
+			CheckCopiedString (call, value, message);
+
+			call (writeText, IntPtr.Zero, 0, IntPtr.Zero, ref text);
+			Assert.AreEqual ("tools", value, message + " managed string");
+			Assert.AreSame (value, text, message + " written");
+
+			PointerCallback replace = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr cell) {
+				Marshal.WriteIntPtr (cell, other);
+				return IntPtr.Zero;
+			};
+			call (replace, IntPtr.Zero, 0, IntPtr.Zero, ref text);
+			Assert.AreSame (value, text, message + " replaced");
+			Assert.AreEqual ("other", Marshal.PtrToStringUni (other), message + " not freed");
+			Marshal.FreeCoTaskMem (other);
+
+			text = null;
+			call (leaveText, IntPtr.Zero, 0, IntPtr.Zero, ref text);
+			Assert.IsNull (text, message + " null");
+		}
+
+		[Test]
+		public void InRefStringParameter ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			CheckInRefString (CallWithInRefW, "LPWStr");
+			CheckInRefString (CallWithInRefT, "LPTStr");
+		}
+
+		[Test]
+		public void InRefStringToNative ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			string received = null;
+			InRefStringCallback callback = delegate (IntPtr hwnd, int msg, IntPtr wParam, ref string text) {
+				received = text;
+				text = "changed";
+				return IntPtr.Zero;
+			};
+			IntPtr native = Marshal.StringToCoTaskMemUni ("tools"), cell = native;
+			CallWindowProcW (callback, IntPtr.Zero, 0, IntPtr.Zero, ref cell);
+			Assert.AreEqual ("tools", received, "#1");
+			Assert.AreEqual (native, cell, "#2");
+			Assert.AreEqual ("tools", Marshal.PtrToStringUni (native), "#3");
+			Marshal.FreeCoTaskMem (native);
+			GC.KeepAlive (callback);
+		}
+
+		[Test]
+		public void RefStringToNativeFreesOldString ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			// a block of this size leaves the address space when it is freed
+			RefStringCallback callback = delegate (IntPtr hwnd, int msg, IntPtr wParam, ref string text) {
+				text = "changed";
+				return IntPtr.Zero;
+			};
+			string large = new string ('t', 0x400000);
+			IntPtr native = Marshal.StringToCoTaskMemUni (large), cell = native;
+			CallWindowProcW (callback, IntPtr.Zero, 0, IntPtr.Zero, ref cell);
+			Assert.AreNotEqual (native, cell, "#1");
+			Assert.IsTrue (IsBadReadPtr (native, (UIntPtr) 1), "#2");
+			Assert.AreEqual ("changed", Marshal.PtrToStringUni (cell), "#3");
+			Marshal.FreeCoTaskMem (cell);
+			GC.KeepAlive (callback);
+		}
+
+		[Test]
+		public void InOutRefStringToNative ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			string received = null;
+			InOutRefStringCallback callback = delegate (IntPtr hwnd, int msg, IntPtr wParam, ref string text) {
+				received = text;
+				text = "changed";
+				return IntPtr.Zero;
+			};
+			string large = new string ('t', 0x400000);
+			IntPtr native = Marshal.StringToCoTaskMemUni (large), cell = native;
+			CallWindowProcW (callback, IntPtr.Zero, 0, IntPtr.Zero, ref cell);
+			Assert.IsTrue (IsBadReadPtr (native, (UIntPtr) 1), "#1");
+			Assert.AreEqual (large, received, "#2");
+			Assert.AreEqual ("changed", Marshal.PtrToStringUni (cell), "#3");
+			Marshal.FreeCoTaskMem (cell);
+			GC.KeepAlive (callback);
+		}
+
+		[Test]
+		public void UnicodeStringCopiesAreFreed ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			// a block of this size leaves the address space when it is freed
+			string large = new string ('t', 0x400000), text = large;
+			GCHandle handle = GCHandle.Alloc (large, GCHandleType.Pinned);
+			IntPtr copy = IntPtr.Zero;
+			bool readable = false;
+			PointerCallback look = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr cell) {
+				copy = Marshal.ReadIntPtr (cell);
+				readable = copy != handle.AddrOfPinnedObject () && !IsBadReadPtr (copy, (UIntPtr) 1);
+				if (!readable)
+					Marshal.WriteIntPtr (cell, IntPtr.Zero);
+				return IntPtr.Zero;
+			};
+
+			CallWithRefW (look, IntPtr.Zero, 0, IntPtr.Zero, ref text);
+			Assert.IsTrue (readable, "ref #1");
+			Assert.IsTrue (IsBadReadPtr (copy, (UIntPtr) 1), "ref #2");
+
+			CallWithStringsW (look, IntPtr.Zero, 0, IntPtr.Zero, new string[] { large });
+			Assert.IsTrue (readable, "[In] array #1");
+			Assert.IsTrue (IsBadReadPtr (copy, (UIntPtr) 1), "[In] array #2");
+
+			CallWithPlainStringsW (look, IntPtr.Zero, 0, IntPtr.Zero, new string[] { large });
+			Assert.IsTrue (readable, "array #1");
+			Assert.IsTrue (IsBadReadPtr (copy, (UIntPtr) 1), "array #2");
+			handle.Free ();
+		}
+
+		class StringMarshaler : ICustomMarshaler
+		{
+			public static ICustomMarshaler GetInstance (string cookie) { return new StringMarshaler (); }
+			public object MarshalNativeToManaged (IntPtr native) { return Marshal.PtrToStringUni (native); }
+			public IntPtr MarshalManagedToNative (object managed) { return Marshal.StringToCoTaskMemUni ((string) managed); }
+			public void CleanUpNativeData (IntPtr native) { }
+			public void CleanUpManagedData (object managed) { }
+			public int GetNativeDataSize () { return -1; }
+		}
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate IntPtr CustomRefStringCallback (IntPtr hwnd, int msg, IntPtr wParam, [In, Out, MarshalAs (UnmanagedType.CustomMarshaler, MarshalTypeRef = typeof (StringMarshaler))] ref string text);
+
+		[DllImport ("user32")]
+		static extern IntPtr CallWindowProcW (CustomRefStringCallback callback, IntPtr hwnd, int msg, IntPtr wParam, ref IntPtr text);
+
+		[Test]
+		public void InOutRefCustomStringToNative ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			string received = null;
+			CustomRefStringCallback callback = delegate (IntPtr hwnd, int msg, IntPtr wParam, ref string text) {
+				received = text;
+				text = "changed";
+				return IntPtr.Zero;
+			};
+			IntPtr native = Marshal.StringToCoTaskMemUni ("tools"), cell = native;
+			CallWindowProcW (callback, IntPtr.Zero, 0, IntPtr.Zero, ref cell);
+			Assert.AreEqual ("tools", received, "#1");
+			Assert.AreEqual ("changed", Marshal.PtrToStringUni (cell), "#2");
+			Marshal.FreeCoTaskMem (native);
+			Marshal.FreeCoTaskMem (cell);
+			GC.KeepAlive (callback);
 		}
 
 		[StructLayout (LayoutKind.Sequential)]
