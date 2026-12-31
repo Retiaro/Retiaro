@@ -5730,6 +5730,9 @@ mono_struct_delete_old (MonoClass *klass, char *ptr)
 	MonoMarshalType *info;
 	int i;
 
+	if (m_class_get_parent (klass))
+		mono_struct_delete_old (m_class_get_parent (klass), ptr);
+
 	info = mono_marshal_load_type_info (klass);
 
 	for (i = 0; i < info->num_fields; i++) {
@@ -5748,28 +5751,41 @@ mono_struct_delete_old (MonoClass *klass, char *ptr)
 		switch (conv) {
 		case MONO_MARSHAL_CONV_NONE:
 			if (MONO_TYPE_ISSTRUCT (ftype)) {
-				mono_struct_delete_old (ftype->data.klass, cpos);
+				mono_struct_delete_old (mono_class_from_mono_type_internal (ftype), cpos);
 				continue;
 			}
 			break;
+		case MONO_MARSHAL_CONV_OBJECT_STRUCT: {
+			MonoClass *fclass = mono_class_from_mono_type_internal (ftype);
+
+			if (fclass != klass)
+				mono_struct_delete_old (fclass, cpos);
+			break;
+		}
+		case MONO_MARSHAL_CONV_ARRAY_BYVALARRAY: {
+			MonoClass *eklass = m_class_get_element_class (mono_class_from_mono_type_internal (ftype));
+			int j, esize;
+
+			if (!MONO_TYPE_ISSTRUCT (m_class_get_byval_arg (eklass)) || m_class_is_blittable (eklass))
+				break;
+			esize = mono_class_native_size (eklass, NULL);
+			for (j = 0; j < info->fields [i].mspec->data.array_data.num_elem; j++)
+				mono_struct_delete_old (eklass, cpos + j * esize);
+			break;
+		}
 		case MONO_MARSHAL_CONV_STR_LPWSTR:
-			/* We assume this field points inside a MonoString */
-			break;
 		case MONO_MARSHAL_CONV_STR_LPTSTR:
-#ifdef TARGET_WIN32
-			/* We assume this field points inside a MonoString 
-			 * on Win32 */
-			break;
-#endif
 		case MONO_MARSHAL_CONV_STR_LPSTR:
 		case MONO_MARSHAL_CONV_STR_UTF8STR:
 			mono_marshal_free (*(gpointer *)cpos);
+			*(gpointer *)cpos = NULL;
 			break;
 
 		case MONO_MARSHAL_CONV_STR_ANSIBSTR:
 		case MONO_MARSHAL_CONV_STR_TBSTR:
 		case MONO_MARSHAL_CONV_STR_BSTR:
 			mono_free_bstr (*(gpointer*)cpos);
+			*(gpointer*)cpos = NULL;
 			break;
 		default:
 			continue;
@@ -6409,6 +6425,8 @@ mono_marshal_asany_impl (MonoObjectHandle o, MonoMarshalNative string_encoding, 
 
 			mono_runtime_invoke_handle_void (method, NULL_HANDLE, pa, error);
 			return_val_if_nok (error, NULL);
+		} else {
+			memset (res, 0, mono_class_native_size (klass, NULL));
 		}
 
 		return res;
@@ -6496,10 +6514,7 @@ mono_marshal_free_asany_impl (MonoObjectHandle o, gpointer ptr, MonoMarshalNativ
 				return;
 		}
 
-		if (!((param_attrs & PARAM_ATTRIBUTE_OUT) && !(param_attrs & PARAM_ATTRIBUTE_IN))) {
-			mono_struct_delete_old (klass, (char *)ptr);
-		}
-
+		mono_struct_delete_old (klass, (char *)ptr);
 		mono_marshal_free (ptr);
 		break;
 	}
