@@ -320,8 +320,20 @@ namespace System.Web.Configuration {
 		
 		public static object GetSection (string sectionName)
 		{
+			if (!IsWebApplication)
+				return GetApplicationSection (sectionName);
+
 			HttpContext context = HttpContext.Current;
 			return GetSection (sectionName, GetCurrentPath (context), context);
+		}
+
+		static bool IsWebApplication {
+			get { return AppDomain.CurrentDomain.GetData (".appVPath") != null; }
+		}
+
+		static object GetApplicationSection (string sectionName)
+		{
+			return oldConfigSystem == null ? ConfigurationManager.GetSection (sectionName) : oldConfigSystem.GetSection (sectionName);
 		}
 
 		public static object GetSection (string sectionName, string path)
@@ -568,6 +580,9 @@ namespace System.Web.Configuration {
 
 		public static object GetWebApplicationSection (string sectionName)
 		{
+			if (!IsWebApplication)
+				return GetApplicationSection (sectionName);
+
 			HttpContext ctx = HttpContext.Current;
 			HttpRequest req = ctx != null ? ctx.Request : null;
 			string applicationPath = req != null ? req.ApplicationPath : null;
@@ -609,6 +624,7 @@ namespace System.Web.Configuration {
 		
 #region stuff copied from WebConfigurationSettings
 		static internal IConfigurationSystem oldConfig;
+		static IInternalConfigSystem oldConfigSystem;
 		static Web20DefaultConfig config;
 		//static IInternalConfigSystem configSystem;
 		const BindingFlags privStatic = BindingFlags.NonPublic | BindingFlags.Static;
@@ -648,7 +664,7 @@ namespace System.Web.Configuration {
 						throw new ConfigurationException ("Cannot find method CCS");
 
 					object [] args = new object [] {system};
-					changeConfig.Invoke (null, args);
+					oldConfigSystem = (IInternalConfigSystem) changeConfig.Invoke (null, args);
 					//configSystem = system;
 				}
 			}
