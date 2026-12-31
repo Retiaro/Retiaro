@@ -1,0 +1,8 @@
+System.IdentityModel.Services/ClaimsPrincipalPermissionTest.cs
+System.IdentityModel.Services/ConfigurationTest.cs
+System.IdentityModel.Services/CookieHandlerTest.cs
+System.IdentityModel.Services/FederationManagementTest.cs
+System.IdentityModel.Services/MachineKeyTransformTest.cs
+System.IdentityModel.Services/WSFederationAuthenticationModuleTest.cs
+System.IdentityModel.Services/WSFederationMessageTest.cs
+System.IdentityModel.Services/WSFederationSerializerTest.cs
