@@ -732,6 +732,17 @@ fail:
 	return NULL;
 }
 
+/*
+ * mono_method_inflate_header:
+ *
+ *   Returns: a transient copy of HEADER, with the types of METHOD instead of the type parameters of its definition.
+ */
+MonoMethodHeader*
+mono_method_inflate_header (MonoMethod *method, MonoMethodHeader *header, MonoError *error)
+{
+	return inflate_generic_header (header, method->is_inflated ? mono_method_get_context (method) : NULL, error);
+}
+
 /**
  * mono_method_get_signature_full:
  * \p token is the method ref/def/spec token used in a \c call IL instruction.

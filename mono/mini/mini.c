@@ -74,6 +74,7 @@
 #include "jit-icalls.h"
 
 #include "mini-gc.h"
+#include "mini-clrjit.h"
 #include "debugger-agent.h"
 #include "llvm-runtime.h"
 #include "mini-llvm.h"
@@ -3059,6 +3060,16 @@ is_simd_supported (MonoCompile *cfg)
 MonoCompile*
 mini_method_compile (MonoMethod *method, guint32 opts, MonoDomain *domain, JitFlags flags, int parts, int aot_method_index)
 {
+	return mini_method_compile_with_header (method, opts, domain, flags, parts, aot_method_index, NULL);
+}
+
+/*
+ * mini_method_compile_with_header:
+ * @method_header: what to compile instead of the body of @method, or NULL. It is not inflated, and the caller frees it.
+ */
+MonoCompile*
+mini_method_compile_with_header (MonoMethod *method, guint32 opts, MonoDomain *domain, JitFlags flags, int parts, int aot_method_index, MonoMethodHeader *method_header)
+{
 	MonoMethodHeader *header;
 	MonoMethodSignature *sig;
 	MonoCompile *cfg;
@@ -3259,7 +3270,12 @@ mini_method_compile (MonoMethod *method, guint32 opts, MonoDomain *domain, JitFl
 		return cfg;
 	}
 
-	header = cfg->header = mono_method_get_header_checked (cfg->method, cfg->error);
+	if (method_header) {
+		cfg->has_method_header = TRUE;
+		header = cfg->header = mono_method_inflate_header (cfg->method, method_header, cfg->error);
+	} else {
+		header = cfg->header = mono_method_get_header_checked (cfg->method, cfg->error);
+	}
 	if (!header) {
 		mono_cfg_set_exception (cfg, MONO_EXCEPTION_MONO_ERROR);
 		mini_reordered_il_free (reordered_il);
@@ -3403,7 +3419,7 @@ mini_method_compile (MonoMethod *method, guint32 opts, MonoDomain *domain, JitFl
 	//cfg->enable_extended_bblocks = TRUE;
 
 	/*We must verify the method before doing any IR generation as mono_compile_create_vars can assert.*/
-	if (mono_compile_is_broken (cfg, cfg->method, TRUE)) {
+	if (!method_header && mono_compile_is_broken (cfg, cfg->method, TRUE)) {
 		if (mini_debug_options.break_on_unverified)
 			G_BREAKPOINT ();
 		return cfg;
@@ -3963,10 +3979,18 @@ mono_jit_compile_method_inner (MonoMethod *method, MonoDomain *target_domain, in
 	error_init (error);
 
 	start = mono_time_track_start ();
-	cfg = mini_method_compile (method, opt, target_domain, JIT_FLAG_RUN_CCTORS, 0, -1);
+	if (G_UNLIKELY (mini_clrjit_is_replaced ()))
+		cfg = mini_clrjit_compile_method (method, opt, target_domain, error);
+	else
+		cfg = mini_method_compile (method, opt, target_domain, JIT_FLAG_RUN_CCTORS, 0, -1);
 	gint64 jit_time = 0.0;
 	mono_time_track_end (&jit_time, start);
 	UnlockedAdd64 (&mono_jit_stats.jit_time, jit_time);
+
+	if (!cfg) {
+		MONO_PROFILER_RAISE (jit_failed, (method));
+		return NULL;
+	}
 
 	prof_method = cfg->method;
 

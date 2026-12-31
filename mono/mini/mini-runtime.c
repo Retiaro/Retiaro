@@ -97,6 +97,7 @@
 #include "debugger-agent.h"
 #include "lldb.h"
 #include "mini-runtime.h"
+#include "mini-clrjit.h"
 #include "interp/interp.h"
 
 #include "mono/metadata/icall-signatures.h"
@@ -4657,6 +4658,8 @@ mini_init (const char *filename, const char *runtime_version)
 	MONO_PROFILER_RAISE (runtime_initialized, ());
 
 	MONO_VES_INIT_END ();
+
+	mini_clrjit_init ();
 
 	return domain;
 }

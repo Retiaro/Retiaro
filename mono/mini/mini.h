@@ -1555,6 +1555,9 @@ typedef struct {
 	/* Method headers which need to be freed after compilation */
 	GSList *headers_to_free;
 
+	/* HEADER was given by the caller of mini_method_compile_with_header () */
+	gboolean has_method_header;
+
 	/* If this is set, HEADER has this code instead of the code in ORIGINAL_HEADER */
 	MiniReorderedIL *reordered_il;
 	MonoMethodHeader *original_header;
@@ -2150,6 +2153,7 @@ void      mono_linear_scan                  (MonoCompile *cfg, GList *vars, GLis
 void      mono_global_regalloc              (MonoCompile *cfg);
 void      mono_create_jump_table            (MonoCompile *cfg, MonoInst *label, MonoBasicBlock **bbs, int num_blocks);
 MonoCompile *mini_method_compile            (MonoMethod *method, guint32 opts, MonoDomain *domain, JitFlags flags, int parts, int aot_method_index);
+MonoCompile *mini_method_compile_with_header (MonoMethod *method, guint32 opts, MonoDomain *domain, JitFlags flags, int parts, int aot_method_index, MonoMethodHeader *method_header);
 void      mono_destroy_compile              (MonoCompile *cfg);
 void      mono_empty_compile              (MonoCompile *cfg);
 MonoJitICallInfo *mono_find_jit_opcode_emulation (int opcode);

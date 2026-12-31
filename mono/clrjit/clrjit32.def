@@ -1,0 +1,5 @@
+LIBRARY clrjit.dll
+EXPORTS
+	sxsJitStartup @1
+	getJit @2
+	RetiaroSetCompiler @3
