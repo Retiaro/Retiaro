@@ -2560,7 +2560,7 @@ typedef int (STDCALL *ByrefStringDelegate) (char **s);
 LIBTEST_API int STDCALL 
 mono_test_marshal_byref_string_delegate (ByrefStringDelegate d)
 {
-	char *s = (char*)"ABC";
+	char *s = marshal_strdup ("ABC");
 	int res;
 
 	res = d (&s);
