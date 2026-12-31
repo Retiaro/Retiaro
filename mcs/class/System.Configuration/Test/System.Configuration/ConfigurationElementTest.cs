@@ -29,7 +29,10 @@
 
 
 using System;
+using System.Collections.Generic;
 using System.Configuration;
+using System.IO;
+using System.Xml;
 using NUnit.Framework;
 
 namespace MonoTests.System.Configuration {
@@ -44,6 +47,35 @@ namespace MonoTests.System.Configuration {
 			ElementInformation info = sect.ElementInformation;
 
 			Assert.AreEqual (typeof (DefaultValidator), info.Validator.GetType(), "A1");
+		}
+
+		class LooseElement : ConfigurationElement
+		{
+			public readonly List<string> Elements = new List<string> ();
+
+			protected override bool OnDeserializeUnrecognizedElement (string elementName, XmlReader reader)
+			{
+				if (Elements.Count == 10)
+					throw new InvalidOperationException ("The same element is given again.");
+				Elements.Add (elementName);
+				return true;
+			}
+
+			public void Load (string xml)
+			{
+				using (var reader = XmlReader.Create (new StringReader (xml))) {
+					reader.Read ();
+					DeserializeElement (reader, false);
+				}
+			}
+		}
+
+		[Test]
+		public void UnrecognizedElement_NotRead ()
+		{
+			var element = new LooseElement ();
+			element.Load ("<e><a/><b/><b/><c><d/></c></e>");
+			Assert.AreEqual ("a b b c d", String.Join (" ", element.Elements.ToArray ()));
 		}
 	}
 }

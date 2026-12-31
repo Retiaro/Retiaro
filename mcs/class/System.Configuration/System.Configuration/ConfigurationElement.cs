@@ -926,14 +926,18 @@ namespace System.Configuration
 					
 					PropertyInformation prop = ElementInformation.Properties [reader.LocalName];
 					if (prop == null || (serializeCollectionKey && !prop.IsKey)) {
+						IXmlLineInfo lineInfo = reader as IXmlLineInfo;
+						int line = lineInfo == null ? 0 : lineInfo.LineNumber;
+						int position = lineInfo == null ? 0 : lineInfo.LinePosition;
+
 						if (!OnDeserializeUnrecognizedElement (reader.LocalName, reader)) {
-							if (prop == null) {
-								ConfigurationElementCollection c = GetDefaultCollection ();
-								if (c != null && c.OnDeserializeUnrecognizedElement (reader.LocalName, reader))
-									continue;
-							}
-							throw new ConfigurationErrorsException ("Unrecognized element '" + reader.LocalName + "'.", reader);
+							ConfigurationElementCollection c = prop == null ? GetDefaultCollection () : null;
+							if (c == null || !c.OnDeserializeUnrecognizedElement (reader.LocalName, reader))
+								throw new ConfigurationErrorsException ("Unrecognized element '" + reader.LocalName + "'.", reader);
 						}
+
+						if (lineInfo != null && lineInfo.HasLineInfo () && reader.NodeType == XmlNodeType.Element && lineInfo.LineNumber == line && lineInfo.LinePosition == position)
+							reader.Read ();
 						continue;
 					}
 					
