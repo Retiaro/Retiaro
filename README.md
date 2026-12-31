@@ -37,22 +37,54 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 | `System.Security.AccessControl` | Clear the inheritance flags that do not apply to the object |
 | | Only set the owner and the group when they are known |
 | | Copy the protection of an access list with the list |
+| | Read and write audit rules, and save the rules that `Purge…Rules` and `Set…RuleProtection` change |
 | `System.Data` | Accept the `Network Library` keyword and `SqlConnectionStringBuilder.NetworkLibrary` |
-| | Disposing of an OLE DB object no longer ends the application. OLE DB itself is still missing |
+| | `System.Data.OleDb` works, with the code that Microsoft published under the MIT license. The system must have the OLE DB core components and a provider: .NET Framework does not install them either |
+| | `SqlConnection` connects to a local SQL Server through shared memory. `.\SQLEXPRESS` works with the default settings of SQL Server Express |
 | `System.Uri`, cookies, `System.Diagnostics.Process`, `System.Xml`, `System.Runtime.Serialization` | Fixes from the source code published by Microsoft |
 | All | Keep the old behaviors for applications made for an older .NET Framework, as .NET Framework does |
 | Runtime | Read a null array field of a native structure as a null array |
 | | Return the text that a native function writes in a `StringBuilder` made of several pieces |
 | | Accept an array with empty elements in a COM `VARIANT`. It used to end the application |
+| | Run methods whose blocks of code are in any order, as obfuscators write them |
+| | Convert a value stored in a place of another type, as .NET Framework does. Some operations between unrelated types are still refused |
+| | Choose between metadata heaps with the same name as .NET Framework does |
+| | Throw an exception for many kinds of broken code which used to end the application |
+| | Use null instead of most invalid references, which used to end the application when memory was collected |
+| | Fix overflow checks between an `int32` and a native integer, and `brtrue` and `brfalse` on a floating point value |
+| | Fix a crash when a domain is unloaded during a call, and a silent exit when an assembly is loaded for reflection only and then run |
 | COM | Pass `DBNull`, `Type.Missing` and `char` in a `VARIANT` as .NET Framework does |
 | | Use the default value of an argument that a COM caller marks as omitted |
 | | Call COM objects with `Type.InvokeMember`, `dynamic` and the late binding of Visual Basic, and list their items with `foreach` |
 | | Convert the dates of managed methods called from COM |
 | | Return the strings that native code writes in an array |
+| | Give `ref` interface parameters back to the program, pass `object[]` parameters as arrays of `VARIANT`, and keep the pending error information after a failed cast |
+| | Return arrays from COM methods and callbacks, and pass arrays of interfaces as .NET Framework does |
+| Certificates | Read PFX files that use AES and SHA-2, files without a MAC, and files with elliptic curve keys. A wrong password is always refused |
+| | Add, read and remove certificates in the Windows certificate stores. Only RSA private keys can be saved |
+| | Use certificates with ECDSA keys, also in TLS servers |
+| `System.Security.Cryptography` | `CngKey`, `ECDsaCng`, `ECDiffieHellmanCng`, `RSACng`, `AesCng` and `TripleDESCng` call `ncrypt` and `bcrypt` |
+| WCF | Build `System.ServiceModel` and `System.IdentityModel` from the source code published by Microsoft. `WSHttpBinding` works, and TCP and named pipes are protected as the binding asks. They used to run without protection |
+| `NegotiateStream` | The server side works, on Windows only |
+| `HttpWebRequest`, `HttpListener` | Support `Negotiate`, `NTLM` and `Kerberos`, and the extended protection |
+| | Do not use a connection again for another user |
+| | Give the errors of .NET Framework, and send a request again in the same cases |
+| | `HttpListener` listens on IPv4 and IPv6 |
+| Workflow | Add `System.Activities` and `System.Activities.DurableInstancing` |
+| `System.Transactions` | Support dependent transactions, and refuse new resources once the transaction has ended |
+| `System.Threading.Overlapped` | Keep the user data pinned until the structure is freed |
+| ASP.NET charts | Add `System.Web.DataVisualization`. The Visual Studio designer is not included |
+| Event logs | Add `EventLogReader` and the rest of `System.Diagnostics.Eventing.Reader`, and make `EventProvider` write events |
+| Location | Add `System.Device`. The position needs the location service of the system |
+| Add-ins | Add `System.AddIn`, `System.AddIn.Contract` and their tools, written for this project |
+| `System.Xml.Linq` | Support data binding to `XElement` and `XAttribute` |
+| `System.Diagnostics.Process` | Open the processes of services that run under another account |
+| `KeyContainerPermission` | Accept the valid flags |
 | `System.Threading.Thread` | Accept `SetApartmentState` with the state that the thread already has |
 | `System.IO.FileSystemWatcher` | Give names relative to the watched directory |
 | | Report files deleted with their directory, and files in subdirectories when the filter has no wildcard. Renaming is still reported as a deletion and a creation |
 | .NET Remoting | Accept the `secure` property on IPC channels. It is recorded only: the channel does not check or protect anything more |
+| | Keep the port of an IPC channel open between calls, and throw `RemotingException` when it cannot be reached |
 | `RuntimeEnvironment` | End the runtime directory with a backslash |
 | Configuration | Read the `machine.config` of the .NET Framework 4 directory, where installers add their settings. It has to be installed with its `settings.map`. Applications made for .NET Framework 2.0 to 3.5 read this file too, not their own |
 | | Accept a `machine.config` left by Wine Mono |
@@ -61,6 +93,26 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 | WMI | Add `wminet_utils.dll`, the native library of `System.Management`. An installer has to put it in `lib\x86` and `lib\x86_64` of the runtime. A copy that the system has in the .NET Framework directory is left alone |
 
 [corefx](https://github.com/wine-mono/corefx/tree/wine-mono) is included in `external/corefx`, without its history, which is in its own repository. The other components in `external` are submodules.
+
+## What does not work yet
+
+These are defects to fix, not choices. The main ones:
+
+- **Protected applications:** tried with test programs only, not with a real obfuscated application.
+- **WPF:** it is not in this repository, and the fixes made for it are not published yet.
+- **WCF:** transactions between programs, performance counters, `UdpBinding` and MSMQ are missing.
+- **Kerberos:** not tested in a domain.
+- **Workflow:** the designer, Windows Workflow Foundation 3 and workflow services are missing. Saving workflows to SQL Server was not tried.
+- **Add-ins:** the security level of an add-in is accepted but not enforced. Add-ins run with full trust, so do not load one that you do not trust.
+- **OLE DB:** distributed transactions are missing.
+
+Some features also need functions that LiberNT does not have yet. They are to be fixed in LiberNT, and Retiaro does not work around them:
+
+- OLE DB needs `oledb32`.
+- RSA keys over 1024 bits, OAEP, ECDH and imported ECDSA keys need more of `ncrypt`.
+- Windows authentication, also used by WCF over TCP, needs more of `secur32`.
+- Watching an event log needs `EvtSubscribe`.
+- Listing WMI subclasses and waiting for WMI events need more of `wbemprox`.
 
 ## Reporting a problem
 
