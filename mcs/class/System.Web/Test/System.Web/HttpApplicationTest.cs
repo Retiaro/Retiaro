@@ -26,8 +26,11 @@
 //
 
 using System;
+using System.IO;
+using System.Threading;
 using System.Web;
 using System.Web.Caching;
+using System.Web.Hosting;
 
 using NUnit.Framework;
 
@@ -42,6 +45,99 @@ namespace MonoTests.System.Web
 			var app = new HttpApplication ();
 
 			Assert.AreEqual ("AspNetInternalProvider", app.GetOutputCacheProviderName (null), "#A1");
+		}
+
+		public class FirstModule : IHttpModule
+		{
+			public static string Seen;
+
+			public void Init (HttpApplication app)
+			{
+				Seen = (app.Modules ["First"] == this) + " " + (app.Modules ["Second"] is SecondModule) + " " + (HttpContext.Current.ApplicationInstance == app);
+			}
+
+			public void Dispose ()
+			{
+			}
+		}
+
+		public class SecondModule : IHttpModule
+		{
+			public void Init (HttpApplication app)
+			{
+			}
+
+			public void Dispose ()
+			{
+			}
+		}
+
+		public class ModulesHandler : IHttpHandler
+		{
+			public bool IsReusable {
+				get { return false; }
+			}
+
+			public void ProcessRequest (HttpContext context)
+			{
+				var modules = context.ApplicationInstance.Modules;
+				context.Response.Write (FirstModule.Seen + " " + (modules ["First"] is FirstModule) + " " + (modules ["Second"] is SecondModule));
+			}
+		}
+
+		public class ModulesHost : MarshalByRefObject
+		{
+			public string Request (string page)
+			{
+				var output = new StringWriter ();
+				HttpRuntime.ProcessRequest (new SimpleWorkerRequest (page, String.Empty, output));
+				return output.ToString ();
+			}
+
+			public override object InitializeLifetimeService ()
+			{
+				return null;
+			}
+		}
+
+		static string RequestPage (string config, string page)
+		{
+			string directory = Path.Combine (Path.GetTempPath (), "HttpApplicationTest-" + Guid.NewGuid ().ToString ("N"));
+			string bin = Path.Combine (directory, "bin");
+			Directory.CreateDirectory (bin);
+			foreach (var type in new [] { typeof (HttpApplicationTest), typeof (TestAttribute) }) {
+				string assembly = type.Assembly.Location;
+				File.Copy (assembly, Path.Combine (bin, Path.GetFileName (assembly)));
+			}
+			File.WriteAllText (Path.Combine (directory, "web.config"), "<configuration><system.web>" + config + "</system.web></configuration>");
+
+			string result = null;
+			var thread = new Thread (() => {
+				try {
+					var host = (ModulesHost) ApplicationHost.CreateApplicationHost (typeof (ModulesHost), "/", directory);
+					result = host.Request (page);
+				} catch (Exception e) {
+					result = e.ToString ();
+				}
+			});
+			using (ExecutionContext.SuppressFlow ())
+				thread.Start ();
+			thread.Join ();
+			return result;
+		}
+
+		static string GetTypeName (Type type)
+		{
+			return type.FullName + ", " + type.Assembly.GetName ().Name;
+		}
+
+		[Test]
+		public void Modules_DuringInit ()
+		{
+			string result = RequestPage ("<httpModules><add name='First' type='" + GetTypeName (typeof (FirstModule)) + "'/>"
+				+ "<add name='Second' type='" + GetTypeName (typeof (SecondModule)) + "'/></httpModules>"
+				+ "<httpHandlers><clear/><add verb='*' path='*' type='" + GetTypeName (typeof (ModulesHandler)) + "'/></httpHandlers>", "page");
+			Assert.AreEqual ("True True True True True", result);
 		}
 	}
 }

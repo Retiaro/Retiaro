@@ -110,6 +110,7 @@ namespace System.Web
 
 		// The source, and the exposed API (cache).
 		volatile HttpModuleCollection modcoll;
+		HttpModuleCollection initializing_modules;
 
 		string assemblyLocation;
 
@@ -211,15 +212,20 @@ namespace System.Web
 					modules = (HttpModulesSection) WebConfigurationManager.GetWebApplicationSection ("system.web/httpModules");
 					HttpContext saved = HttpContext.Current;
 					HttpContext.Current = new HttpContext (new System.Web.Hosting.SimpleWorkerRequest (String.Empty, String.Empty, new StringWriter()));
+					HttpContext.Current.ApplicationInstance = this;
 					if (context == null)
 						context = HttpContext.Current;
-					HttpModuleCollection coll = modules.LoadModules (this);
+					HttpModuleCollection coll = modules.CreateModules ();
 
 					HttpModuleCollection dynMods = CreateDynamicModules ();
 
 					for (int i = 0; i < dynMods.Count; i++) {
 						coll.AddModule (dynMods.GetKey (i), dynMods.Get (i));
 					}
+
+					initializing_modules = coll;
+					for (int i = 0; i < coll.Count; i++)
+						coll.Get (i).Init (this);
 
 					Interlocked.CompareExchange (ref modcoll, coll, null);
 					HttpContext.Current = saved;
@@ -236,6 +242,7 @@ namespace System.Web
 					// You have to restart the HttpApplication to "unlock" it
 					Console.Error.WriteLine("Please restart your app to unlock it");
 				} finally {
+					initializing_modules = null;
 					if (mustNullContext)
 						context = null;
 				}
@@ -289,8 +296,11 @@ namespace System.Web
 		public HttpModuleCollection Modules {
 			[AspNetHostingPermission (SecurityAction.Demand, Level = AspNetHostingPermissionLevel.High)]
 			get {
-				if (modcoll == null)
+				if (modcoll == null) {
+					if (initializing_modules != null)
+						return initializing_modules;
 					modcoll = new HttpModuleCollection ();
+				}
 				
 				return modcoll;
 			}
@@ -1673,7 +1683,6 @@ namespace System.Web
 
 			foreach (var module in dynamicModuleManeger.LockAndGetModules ()) {
 				IHttpModule httpModule = CreateModuleInstance (module.Type);
-				httpModule.Init (this);
 				modules.AddModule (module.Name, httpModule);
 			}
 			return modules;

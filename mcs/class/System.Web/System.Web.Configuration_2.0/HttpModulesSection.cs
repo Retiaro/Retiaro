@@ -64,7 +64,7 @@ namespace System.Web.Configuration
 		}
 
 		/* stolen from the 1.0 S.W.Config ModulesConfiguration.cs */
-		internal HttpModuleCollection LoadModules (HttpApplication app)
+		internal HttpModuleCollection CreateModules ()
 		{
 			HttpModuleCollection coll = new HttpModuleCollection ();
 			Type type;
@@ -79,7 +79,6 @@ namespace System.Web.Configuration
 				IHttpModule module = (IHttpModule) Activator.CreateInstance (type,
 											     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
 											     null, null, null);
-				module.Init (app);
 				coll.AddModule (item.Name, module);
 			}
 
@@ -89,7 +88,6 @@ namespace System.Web.Configuration
 			 * the same fashion in 2.0-land. */
 			{
 				IHttpModule module = new DefaultAuthenticationModule ();
-				module.Init (app);
 				coll.AddModule ("DefaultAuthentication", module);
 			}
 
