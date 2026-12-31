@@ -16,9 +16,13 @@ The name comes from the *retiarius*, the Roman gladiator who fought with a net.
 
 ## Status
 
-**Experimental.** There is no release yet.
+**Experimental.** Version 1.0.0 is the first release. It was tried on LiberNT in virtual machines, 32-bit and 64-bit. Other systems are not a goal.
 
-Full builds and an installer were tried on LiberNT in virtual machines, 32-bit and 64-bit. Other systems are not a goal.
+## Install
+
+Download `retiaro-netinstall.exe` from the [latest release](https://github.com/Retiaro/Retiaro/releases/latest) and run it. It downloads the latest version, checks it and installs it. Run it again to update.
+
+Without an Internet connection, use the `.msi` file of the same page. Retiaro replaces Wine Mono, and does not install over Microsoft's .NET Framework.
 
 ## How we work
 
@@ -77,6 +81,9 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 | Event logs | Add `EventLogReader` and the rest of `System.Diagnostics.Eventing.Reader`, and make `EventProvider` write events |
 | Location | Add `System.Device`. The position needs the location service of the system |
 | Add-ins | Add `System.AddIn`, `System.AddIn.Contract` and their tools, written for this project |
+| Web sign-in | Add `System.IdentityModel.Services`, written for this project: WS-Federation sign-in and cookie sessions. Use `MachineKeySessionSecurityTokenHandler` for the session cookies |
+| ASP.NET | Sign the data protected by `MachineKey`, and use the same `machineKey` defaults as .NET Framework. Data protected by an older version cannot be read any more |
+| | Show response cookies in the request, and drop them from error pages |
 | `System.Xml.Linq` | Support data binding to `XElement` and `XAttribute` |
 | `System.Diagnostics.Process` | Open the processes of services that run under another account |
 | `KeyContainerPermission` | Accept the valid flags |
@@ -89,6 +96,7 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 | Configuration | Read the `machine.config` of the .NET Framework 4 directory, where installers add their settings. It has to be installed with its `settings.map`. Applications made for .NET Framework 2.0 to 3.5 read this file too, not their own |
 | | Accept a `machine.config` left by Wine Mono |
 | | Keep the settings and connection strings of `machine.config` when the application has its own. As on .NET Framework, adding a name that it already has is an error |
+| | Fix an endless loop on an element that was accepted but not read |
 | `Mono.Runtime` | Hidden from applications, so that they do not expect Mono on Unix. The tools that come with the runtime still see it. Set `WINE_MONO_HIDETYPES=0` to show it |
 | WMI | Add `wminet_utils.dll`, the native library of `System.Management`. An installer has to put it in `lib\x86` and `lib\x86_64` of the runtime. A copy that the system has in the .NET Framework directory is left alone |
 
@@ -99,7 +107,8 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 These are defects to fix, not choices. The main ones:
 
 - **Protected applications:** tried with test programs only, not with a real obfuscated application.
-- **WPF:** it is not in this repository, and the fixes made for it are not published yet.
+- **WPF:** it is not in this repository. The fixes made for it are in the build files of each release.
+- **Web sign-in:** the `ClaimsPrincipalPermission` attribute is accepted but not enforced.
 - **WCF:** transactions between programs, performance counters, `UdpBinding` and MSMQ are missing.
 - **Kerberos:** not tested in a domain.
 - **Workflow:** the designer, Windows Workflow Foundation 3 and workflow services are missing. Saving workflows to SQL Server was not tried.
