@@ -272,6 +272,7 @@ TESTS_STRESS_SRC=	\
 # Disabled until ?mcs is fixed
 #	bug-331958.cs
 TESTS_CS_SRC=		\
+	prepare-method.cs	\
 	duplicate-heaps.cs	\
 	invalid-references.cs	\
 	generic-unloading-sub.2.cs	\

@@ -152,9 +152,14 @@ namespace System.Runtime.CompilerServices
 		// then adds that combination to e.g. AppDomain.DomainUnload, then the client is responsible
 		// for his own preparation.
 		[System.Security.SecurityCritical]  // auto-generated_required
-//		[MonoTODO("Currently a no-op")]
 		public static void PrepareDelegate (Delegate d)
 		{
+			if (d == null)
+				return;
+
+			MethodInfo method = d.Method;
+			if (!method.IsAbstract && !(method is System.Reflection.Emit.DynamicMethod))
+				method.MethodHandle.GetFunctionPointer ();
 		}
 
 		// extracted from ../../../../external/referencesource/mscorlib/system/runtime/compilerservices/runtimehelpers.cs
@@ -175,14 +180,55 @@ namespace System.Runtime.CompilerServices
 		{
 		}
 
-//		[MonoTODO("Currently a no-op")]
 		public static void PrepareMethod (RuntimeMethodHandle method)
 		{
+			PrepareMethod (method, null);
 		}
 
-//		[MonoTODO("Currently a no-op")]
 		public static void PrepareMethod (RuntimeMethodHandle method, RuntimeTypeHandle[] instantiation)
 		{
+			if (method.Value == IntPtr.Zero)
+				throw new ArgumentException (Environment.GetResourceString ("InvalidOperation_HandleIsNotInitialized"));
+
+			MethodBase m = RuntimeMethodInfo.GetMethodFromHandleNoGenericCheck (method);
+			if (instantiation != null && instantiation.Length != 0)
+				m = InstantiateMethod (m, instantiation);
+			if (m.ContainsGenericParameters)
+				throw new ArgumentException (Environment.GetResourceString ("Argument_InvalidGenericInstantiation"));
+			if (m.IsAbstract)
+				throw new ArgumentNullException ("method", Environment.GetResourceString ("Argument_CannotPrepareAbstract"));
+
+			m.MethodHandle.GetFunctionPointer ();
+		}
+
+		// INSTANTIATION has the arguments of the type, then those of the method
+		static MethodBase InstantiateMethod (MethodBase method, RuntimeTypeHandle[] instantiation)
+		{
+			Type type = method.DeclaringType;
+			int type_count = type != null && type.IsGenericType ? type.GetGenericArguments ().Length : 0;
+			int method_count = method.IsGenericMethod ? method.GetGenericArguments ().Length : 0;
+			if (instantiation.Length != type_count + method_count)
+				throw new ArgumentException (Environment.GetResourceString ("Argument_InvalidGenericInstantiation"));
+
+			var args = new Type [instantiation.Length];
+			for (int i = 0; i < args.Length; i++) {
+				if (instantiation [i].Value == IntPtr.Zero)
+					throw new ArgumentException (Environment.GetResourceString ("Argument_InvalidGenericInstantiation"));
+				args [i] = Type.GetTypeFromHandle (instantiation [i]);
+			}
+
+			if (type_count != 0) {
+				var type_args = new Type [type_count];
+				Array.Copy (args, type_args, type_count);
+				type = type.GetGenericTypeDefinition ().MakeGenericType (type_args);
+				method = RuntimeMethodInfo.GetMethodFromHandleInternalType (method.MethodHandle.Value, type.TypeHandle.Value);
+			}
+			if (method_count != 0) {
+				var method_args = new Type [method_count];
+				Array.Copy (args, type_count, method_args, 0, method_count);
+				method = ((MethodInfo) method).GetGenericMethodDefinition ().MakeGenericMethod (method_args);
+			}
+			return method;
 		}
 
 		public static void RunModuleConstructor (ModuleHandle module)
