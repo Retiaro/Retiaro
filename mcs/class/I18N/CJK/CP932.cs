@@ -241,8 +241,9 @@ namespace I18N.CJK
 					}
 					else
 					{
+						byteCount = byteLength - posn;
 						HandleFallback (ref buffer,
-							chars, ref charIndex, ref charCount,
+							chars, ref i, ref charCount,
 							bytes, ref posn, ref byteCount, null);
 					}
 					continue;
@@ -288,8 +289,9 @@ namespace I18N.CJK
 				}
 				if(value == 0)
 				{
+					byteCount = byteLength - posn;
 					HandleFallback (ref buffer,
-						chars, ref charIndex, ref charCount,
+						chars, ref i, ref charCount,
 						bytes, ref posn, ref byteCount, null);
 				}
 				else if(value < 0x0100)
@@ -520,8 +522,9 @@ namespace I18N.CJK
 					}
 					else
 					{
+						byteCount = byteLength - posn;
 						HandleFallback (ref buffer, chars, ref i, ref charCount, bytes, 
-							ref byteIndex, ref byteCount, null);
+							ref posn, ref byteCount, null);
 					}
 					continue;
 				}
@@ -566,7 +569,8 @@ namespace I18N.CJK
 				}
 				if (value == 0)
 				{
-					HandleFallback (ref buffer, chars, ref charIndex, ref charCount,
+					byteCount = byteLength - posn;
+					HandleFallback (ref buffer, chars, ref i, ref charCount,
 						bytes, ref posn, ref byteCount, null);
 				}
 				else if (value < 0x0100)
