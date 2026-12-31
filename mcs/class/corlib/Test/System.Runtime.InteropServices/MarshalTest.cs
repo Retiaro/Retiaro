@@ -1661,6 +1661,111 @@ namespace MonoTests.System.Runtime.InteropServices
 			LeaveVariantsOut (out none, 2);
 		}
 
+		class StringEnumerator : global::System.Runtime.InteropServices.ComTypes.IEnumString
+		{
+			readonly string[] values;
+			int current;
+
+			public StringEnumerator (params string[] values)
+			{
+				this.values = values;
+			}
+
+			public int Next (int celt, string[] rgelt, IntPtr pceltFetched)
+			{
+				int fetched = 0;
+				while (fetched < celt && current < values.Length)
+					rgelt [fetched++] = values [current++];
+				if (pceltFetched != IntPtr.Zero)
+					Marshal.WriteInt32 (pceltFetched, fetched);
+				return fetched == celt ? 0 : 1;
+			}
+
+			public int Skip (int celt)
+			{
+				current += celt;
+				return 0;
+			}
+
+			public void Reset ()
+			{
+				current = 0;
+			}
+
+			public void Clone (out global::System.Runtime.InteropServices.ComTypes.IEnumString ppenum)
+			{
+				ppenum = new StringEnumerator (values);
+			}
+		}
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate int EnumStringNext (IntPtr self, int celt, IntPtr rgelt, IntPtr pceltFetched);
+
+		static void CheckOwnedString (IntPtr native, string expected, string message)
+		{
+			Assert.AreEqual (expected, Marshal.PtrToStringUni (native), message + " value");
+			Marshal.WriteInt16 (native, 'X');
+			Assert.AreEqual ("tools", expected, message + " managed string");
+			Marshal.FreeCoTaskMem (native);
+		}
+
+		[Test]
+		public void OutStringArrayToNative ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("COM needs Windows.");
+
+			string value = new string ("tools".ToCharArray ());
+			IntPtr obj = Marshal.GetComInterfaceForObject (new StringEnumerator (value, value, value), typeof (global::System.Runtime.InteropServices.ComTypes.IEnumString));
+			IntPtr strings = Marshal.AllocCoTaskMem (2 * IntPtr.Size);
+			IntPtr fetched = Marshal.AllocCoTaskMem (4);
+			try {
+				var next = (EnumStringNext) Marshal.GetDelegateForFunctionPointer (Marshal.ReadIntPtr (Marshal.ReadIntPtr (obj), 3 * IntPtr.Size), typeof (EnumStringNext));
+
+				Assert.AreEqual (0, next (obj, 2, strings, fetched), "#1");
+				Assert.AreEqual (2, Marshal.ReadInt32 (fetched), "#2");
+				IntPtr first = Marshal.ReadIntPtr (strings), second = Marshal.ReadIntPtr (strings, IntPtr.Size);
+				Assert.AreNotEqual (first, second, "#3");
+				CheckOwnedString (first, value, "#4");
+				CheckOwnedString (second, value, "#5");
+
+				Assert.AreEqual (1, next (obj, 2, strings, fetched), "#6");
+				Assert.AreEqual (1, Marshal.ReadInt32 (fetched), "#7");
+				CheckOwnedString (Marshal.ReadIntPtr (strings), value, "#8");
+				Assert.AreEqual (IntPtr.Zero, Marshal.ReadIntPtr (strings, IntPtr.Size), "#9");
+			} finally {
+				Marshal.FreeCoTaskMem (fetched);
+				Marshal.FreeCoTaskMem (strings);
+				Marshal.Release (obj);
+			}
+		}
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate IntPtr RefStringCallback (IntPtr hwnd, int msg, IntPtr wParam, [MarshalAs (UnmanagedType.LPWStr)] ref string text);
+
+		[DllImport ("user32")]
+		static extern IntPtr CallWindowProcW (RefStringCallback callback, IntPtr hwnd, int msg, IntPtr wParam, ref IntPtr text);
+
+		[Test]
+		public void RefStringToNative ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			string value = new string ("tools".ToCharArray ());
+			RefStringCallback callback = delegate (IntPtr hwnd, int msg, IntPtr wParam, ref string text) {
+				text = value;
+				return (IntPtr) 1;
+			};
+			IntPtr first = IntPtr.Zero, second = IntPtr.Zero;
+			Assert.AreEqual ((IntPtr) 1, CallWindowProcW (callback, IntPtr.Zero, 0, IntPtr.Zero, ref first), "#1");
+			Assert.AreEqual ((IntPtr) 1, CallWindowProcW (callback, IntPtr.Zero, 0, IntPtr.Zero, ref second), "#2");
+			Assert.AreNotEqual (first, second, "#3");
+			CheckOwnedString (first, value, "#4");
+			CheckOwnedString (second, value, "#5");
+			GC.KeepAlive (callback);
+		}
+
 		[DllImport ("oleaut32")]
 		static extern int CreateErrorInfo (out IntPtr errorInfo);
 

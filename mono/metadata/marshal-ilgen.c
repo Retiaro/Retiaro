@@ -801,6 +801,15 @@ conv_to_icall (MonoMarshalConv conv, int *ind_store_type)
 	return MONO_JIT_ICALL_ZeroIsReserved;
 }
 
+/* Same as conv_to_icall, for strings that the native caller frees */
+static MonoJitICallId
+conv_to_icall_copy (MonoMarshalConv conv, int *ind_store_type)
+{
+	MonoJitICallId const id = conv_to_icall (conv, ind_store_type);
+
+	return id == MONO_JIT_ICALL_mono_marshal_string_to_utf16 ? MONO_JIT_ICALL_mono_marshal_string_to_utf16_copy : id;
+}
+
 static void
 emit_object_to_ptr_conv (MonoMethodBuilder *mb, MonoType *type, MonoMarshalConv conv, MonoMarshalSpec *mspec)
 {
@@ -3169,7 +3178,7 @@ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 
 			mono_mb_emit_byte (mb, CEE_LDELEM_REF);
 
-			mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
+			mono_mb_emit_icall_id (mb, conv_to_icall_copy (conv, &stind_op));
 			mono_mb_emit_byte (mb, stind_op);
 		}
 		else {
@@ -5502,18 +5511,14 @@ emit_marshal_string_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 				int stind_op;
 				mono_mb_emit_ldarg (mb, argnum);
 				mono_mb_emit_ldloc (mb, conv_arg);
-				mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
+				mono_mb_emit_icall_id (mb, conv_to_icall_copy (conv, &stind_op));
 				mono_mb_emit_byte (mb, stind_op);
 			}
 		}
 		break;
 
 	case MARSHAL_ACTION_MANAGED_CONV_RESULT:
-		if (conv_to_icall (conv, NULL) == MONO_JIT_ICALL_mono_marshal_string_to_utf16)
-			/* We need to make a copy so the caller is able to free it */
-			mono_mb_emit_icall (mb, mono_marshal_string_to_utf16_copy);
-		else
-			mono_mb_emit_icall_id (mb, conv_to_icall (conv, NULL));
+		mono_mb_emit_icall_id (mb, conv_to_icall_copy (conv, NULL));
 		mono_mb_emit_stloc (mb, 3);
 		break;
 
