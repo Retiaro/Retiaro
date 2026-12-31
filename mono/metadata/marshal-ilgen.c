@@ -810,6 +810,21 @@ conv_to_icall_copy (MonoMarshalConv conv, int *ind_store_type)
 	return id == MONO_JIT_ICALL_mono_marshal_string_to_utf16 ? MONO_JIT_ICALL_mono_marshal_string_to_utf16_copy : id;
 }
 
+/* Ends the conversion of an embedded field. If the branch NULL_BRANCH is taken, the field is null and SIZE bytes are cleared instead. */
+static void
+emit_null_field (MonoMethodBuilder *mb, int null_branch, int size)
+{
+	int const pos = mono_mb_emit_branch (mb, CEE_BR);
+
+	mono_mb_patch_branch (mb, null_branch);
+	mono_mb_emit_ldloc (mb, 1);
+	mono_mb_emit_byte (mb, CEE_LDC_I4_0);
+	mono_mb_emit_icon (mb, size);
+	mono_mb_emit_byte (mb, CEE_PREFIX1);
+	mono_mb_emit_byte (mb, CEE_INITBLK);
+	mono_mb_patch_branch (mb, pos);
+}
+
 static void
 emit_object_to_ptr_conv (MonoMethodBuilder *mb, MonoType *type, MonoMarshalConv conv, MonoMarshalSpec *mspec)
 {
@@ -837,20 +852,11 @@ emit_object_to_ptr_conv (MonoMethodBuilder *mb, MonoType *type, MonoMarshalConv 
 	case MONO_MARSHAL_CONV_STR_BSTR:
 	case MONO_MARSHAL_CONV_STR_ANSIBSTR:
 	case MONO_MARSHAL_CONV_STR_TBSTR: {
-		int pos;
-
-		/* free space if free == true */
-		mono_mb_emit_ldloc (mb, 2);
-		pos = mono_mb_emit_short_branch (mb, CEE_BRFALSE_S);
-		mono_mb_emit_ldloc (mb, 1);
-		mono_mb_emit_byte (mb, CEE_LDIND_I);
-		mono_mb_emit_icall (mb, g_free); // aka monoeg_g_free
-		mono_mb_patch_short_branch (mb, pos);
-
+		/* mono_struct_delete_old () frees these strings, so they have to be copies */
 		mono_mb_emit_ldloc (mb, 1);
 		mono_mb_emit_ldloc (mb, 0);
 		mono_mb_emit_byte (mb, CEE_LDIND_REF);
-		mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
+		mono_mb_emit_icall_id (mb, conv_to_icall_copy (conv, &stind_op));
 		mono_mb_emit_byte (mb, stind_op);
 		break;
 	}
@@ -877,6 +883,7 @@ emit_object_to_ptr_conv (MonoMethodBuilder *mb, MonoType *type, MonoMarshalConv 
 	case MONO_MARSHAL_CONV_ARRAY_BYVALARRAY: {
 		MonoClass *eklass = NULL;
 		int esize;
+		guint32 align;
 
 		if (type->type == MONO_TYPE_SZARRAY) {
 			eklass = type->data.klass;
@@ -919,6 +926,13 @@ emit_object_to_ptr_conv (MonoMethodBuilder *mb, MonoType *type, MonoMarshalConv 
 			mono_mb_emit_byte (mb, CEE_LDIND_REF);
 			mono_mb_emit_stloc (mb, array_var);
 
+			mono_mb_emit_ldloc (mb, array_var);
+			mono_mb_emit_byte (mb, CEE_LDLEN);
+			mono_mb_emit_icon (mb, mspec->data.array_data.num_elem);
+			label2 = mono_mb_emit_branch (mb, CEE_BGE);
+			mono_mb_emit_exception (mb, "ArgumentException", "Type could not be marshaled because the length of an embedded array instance does not match the declared length in the layout.");
+			mono_mb_patch_branch (mb, label2);
+
 			/* save the old src pointer */
 			mono_mb_emit_ldloc (mb, 0);
 			mono_mb_emit_stloc (mb, src_var);
@@ -934,8 +948,7 @@ emit_object_to_ptr_conv (MonoMethodBuilder *mb, MonoType *type, MonoMarshalConv 
 			/* Loop header */
 			label2 = mono_mb_get_label (mb);
 			mono_mb_emit_ldloc (mb, index_var);
-			mono_mb_emit_ldloc (mb, array_var);
-			mono_mb_emit_byte (mb, CEE_LDLEN);
+			mono_mb_emit_icon (mb, mspec->data.array_data.num_elem);
 			label3 = mono_mb_emit_branch (mb, CEE_BGE);
 
 			/* Set src */
@@ -964,20 +977,20 @@ emit_object_to_ptr_conv (MonoMethodBuilder *mb, MonoType *type, MonoMarshalConv 
 			mono_mb_emit_stloc (mb, 1);
 		}
 
-		mono_mb_patch_branch (mb, pos);
+		emit_null_field (mb, pos, mono_marshal_type_size (type, mspec, &align, TRUE, TRUE));
 		break;
 	}
 	case MONO_MARSHAL_CONV_ARRAY_BYVALCHARARRAY: {
 		mono_mb_emit_ldloc (mb, 0);
 		mono_mb_emit_byte (mb, CEE_LDIND_REF);
-		pos = mono_mb_emit_short_branch (mb, CEE_BRFALSE_S);
+		pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
 
 		mono_mb_emit_ldloc (mb, 1);
 		mono_mb_emit_ldloc (mb, 0);	
 		mono_mb_emit_byte (mb, CEE_LDIND_REF);
 		mono_mb_emit_icon (mb, mspec->data.array_data.num_elem);
 		mono_mb_emit_icall (mb, mono_array_to_byte_byvalarray);
-		mono_mb_patch_short_branch (mb, pos);
+		emit_null_field (mb, pos, mspec->data.array_data.num_elem);
 		break;
 	}
 	case MONO_MARSHAL_CONV_OBJECT_STRUCT: {
@@ -1014,7 +1027,7 @@ emit_object_to_ptr_conv (MonoMethodBuilder *mb, MonoType *type, MonoMarshalConv 
 		mono_mb_emit_ldloc (mb, dst_var);
 		mono_mb_emit_stloc (mb, 1);
 
-		mono_mb_patch_branch (mb, pos);
+		emit_null_field (mb, pos, mono_class_native_size (mono_class_from_mono_type_internal (type), NULL));
 		break;
 	}
 
@@ -2651,7 +2664,7 @@ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 						mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
 					mono_mb_emit_byte (mb, stind_op);
 				}
-			} else {
+			} else if (t->byref || is_in (t) || (eklass == mono_defaults.char_class && mono_pinvoke_is_unicode (m->piinfo))) {
 				/* set the src_ptr */
 				mono_mb_emit_ldloc (mb, src_var);
 				mono_mb_emit_ldloc (mb, index_var);
@@ -5262,7 +5275,7 @@ emit_marshal_vtype_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 			break;
 		}
 
-		if (t->attrs & PARAM_ATTRIBUTE_OUT)
+		if (!is_in (t))
 			break;
 
 		if (t->byref) 
@@ -5320,6 +5333,10 @@ emit_marshal_vtype_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 		/* Set dest */
 		mono_mb_emit_ldarg (mb, argnum);
 		mono_mb_emit_stloc (mb, 1);
+
+		/* The caller only owns the new strings */
+		if (is_in (t))
+			emit_struct_free (mb, klass, 1);
 
 		/* emit valuetype conversion code */
 		emit_struct_conv (mb, klass, FALSE);
@@ -5920,7 +5937,8 @@ emit_marshal_object_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 			mono_mb_emit_stloc (mb, 1);
 
 			/* emit valuetype conversion code */
-			emit_struct_conv (mb, klass, FALSE);
+			if (t->byref || is_in (t))
+				emit_struct_conv (mb, klass, FALSE);
 
 			mono_mb_patch_branch (mb, pos);
 		}
@@ -6238,8 +6256,8 @@ emit_marshal_object_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 				mono_mb_emit_ldloc (mb, conv_arg);
 				mono_mb_emit_icall_id (mb, conv_to_icall (MONO_MARSHAL_CONV_DEL_FTN, &stind_op));
 				mono_mb_emit_byte (mb, stind_op);
-				break;
 			}
+			break;
 		}
 
 		if (t->byref) {
@@ -6279,7 +6297,7 @@ emit_marshal_object_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 			/* byval [Out] marshalling */
 
 			/* Check for null */
-			mono_mb_emit_ldloc (mb, argnum);
+			mono_mb_emit_ldarg (mb, argnum);
 			pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
 
 			/* Set src */
@@ -6290,6 +6308,10 @@ emit_marshal_object_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 			/* Set dest */
 			mono_mb_emit_ldarg (mb, argnum);
 			mono_mb_emit_stloc (mb, 1);
+
+			/* The caller only owns the new strings */
+			if (is_in (t))
+				emit_struct_free (mb, klass, 1);
 			
 			/* emit valuetype conversion code */
 			emit_struct_conv (mb, klass, FALSE);
@@ -6619,6 +6641,10 @@ emit_managed_wrapper_ilgen (MonoMethodBuilder *mb, MonoMethodSignature *invoke_s
 		MonoType *t = sig->params [i];
 		MarshalAction action = MARSHAL_ACTION_MANAGED_CONV_IN;
 
+		/* The [In] and [Out] information is encoded in the delegate signature */
+		if (t->byref && t->type == MONO_TYPE_VALUETYPE)
+			t = invoke_sig->params [i];
+
 		switch (t->type) {
 		case MONO_TYPE_ARRAY:
 		case MONO_TYPE_SZARRAY:
@@ -6742,8 +6768,10 @@ emit_managed_wrapper_ilgen (MonoMethodBuilder *mb, MonoMethodSignature *invoke_s
 		}
 		else if (t->byref) {
 			switch (t->type) {
-			case MONO_TYPE_CLASS:
 			case MONO_TYPE_VALUETYPE:
+				mono_emit_marshal (m, i, invoke_sig->params [i], mspecs [i + 1], tmp_locals [i], NULL, MARSHAL_ACTION_MANAGED_CONV_OUT);
+				break;
+			case MONO_TYPE_CLASS:
 			case MONO_TYPE_OBJECT:
 			case MONO_TYPE_STRING:
 			case MONO_TYPE_BOOLEAN:
@@ -6836,7 +6864,8 @@ static void
 emit_struct_to_ptr_ilgen (MonoMethodBuilder *mb, MonoClass *klass)
 {
 	MonoType *int_type = mono_get_int_type ();
-	MonoType *boolean_type = m_class_get_byval_arg (mono_defaults.boolean_class);
+	int pos;
+
 	if (m_class_is_blittable (klass)) {
 		mono_mb_emit_byte (mb, CEE_LDARG_1);
 		mono_mb_emit_byte (mb, CEE_LDARG_0);
@@ -6850,11 +6879,6 @@ emit_struct_to_ptr_ilgen (MonoMethodBuilder *mb, MonoClass *klass)
 		mono_mb_add_local (mb, int_type);
 		/* allocate local 1 (pointer) dst_ptr */
 		mono_mb_add_local (mb, int_type);
-		/* allocate local 2 (boolean) delete_old */
-		mono_mb_add_local (mb, boolean_type);
-		mono_mb_emit_byte (mb, CEE_LDARG_2);
-		mono_mb_emit_stloc (mb, 2);
-
 		/* initialize src_ptr to point to the start of object data */
 		mono_mb_emit_byte (mb, CEE_LDARG_0);
 		mono_mb_emit_ldflda (mb, MONO_ABI_SIZEOF (MonoObject));
@@ -6863,6 +6887,12 @@ emit_struct_to_ptr_ilgen (MonoMethodBuilder *mb, MonoClass *klass)
 		/* initialize dst_ptr */
 		mono_mb_emit_byte (mb, CEE_LDARG_1);
 		mono_mb_emit_stloc (mb, 1);
+
+		/* free the old strings if fDeleteOld is true */
+		mono_mb_emit_byte (mb, CEE_LDARG_2);
+		pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
+		emit_struct_free (mb, klass, 1);
+		mono_mb_patch_branch (mb, pos);
 
 		emit_struct_conv (mb, klass, FALSE);
 	}

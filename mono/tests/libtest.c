@@ -650,7 +650,8 @@ mono_test_ref_vtype (int a, simplestruct *ss, int b, RefVTypeDelegate func)
 		ss->a = 1;
 		ss->b = 0;
 		ss->c = 1;
-		ss->d = "TEST2";
+		marshal_free ((void *) ss->d);
+		ss->d = marshal_strdup ("TEST2");
 
 		return func (a, ss, b);
 	}

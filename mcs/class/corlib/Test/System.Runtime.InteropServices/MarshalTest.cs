@@ -1857,6 +1857,391 @@ namespace MonoTests.System.Runtime.InteropServices
 			Assert.AreEqual (new string[] { "tools", "tools", null }, strings, "#3");
 		}
 
+		[StructLayout (LayoutKind.Sequential)]
+		struct StringPair
+		{
+			[MarshalAs (UnmanagedType.LPWStr)]
+			public string First;
+			[MarshalAs (UnmanagedType.LPWStr)]
+			public string Second;
+
+			public StringPair (string first, string second)
+			{
+				First = first;
+				Second = second;
+			}
+		}
+
+		[StructLayout (LayoutKind.Sequential)]
+		class StringPairClass
+		{
+			[MarshalAs (UnmanagedType.LPWStr)]
+			public string First;
+			[MarshalAs (UnmanagedType.LPWStr)]
+			public string Second;
+		}
+
+		[StructLayout (LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+		class StringBase
+		{
+			public string Inherited;
+		}
+
+		[StructLayout (LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+		class StringContainer : StringBase
+		{
+			public string Own;
+			public StringPair Struct;
+			public StringPairClass Class;
+			[MarshalAs (UnmanagedType.ByValArray, SizeConst = 2)]
+			public StringPair[] Array;
+			[MarshalAs (UnmanagedType.BStr)]
+			public string BStr;
+		}
+
+		static StringContainer CreateStringContainer (string value)
+		{
+			return new StringContainer {
+				Inherited = value, Own = value, Struct = new StringPair (value, value), BStr = value,
+				Class = new StringPairClass { First = value, Second = value },
+				Array = new StringPair[] { new StringPair (value, value), new StringPair (value, null) }
+			};
+		}
+
+		static void FillMemory (IntPtr ptr, int size, byte value)
+		{
+			for (int i = 0; i < size; i++)
+				Marshal.WriteByte (ptr, i, value);
+		}
+
+		[StructLayout (LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+		struct UnicodeCharArray
+		{
+			[MarshalAs (UnmanagedType.ByValArray, SizeConst = 8)]
+			public char[] Array;
+		}
+
+		[StructLayout (LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+		struct AnsiCharArray
+		{
+			[MarshalAs (UnmanagedType.ByValArray, SizeConst = 8)]
+			public char[] Array;
+		}
+
+		[StructLayout (LayoutKind.Sequential)]
+		struct InterfaceArray
+		{
+			[MarshalAs (UnmanagedType.ByValArray, SizeConst = 8)]
+			public ITestUnknown[] Array;
+		}
+
+		static void CheckNullArray (object structure, bool cleared, string message)
+		{
+			int size = Marshal.SizeOf (structure);
+			IntPtr ptr = Marshal.AllocHGlobal (size + 128);
+			try {
+				FillMemory (ptr, size + 128, 0x11);
+				Marshal.StructureToPtr (structure, ptr, false);
+				for (int i = cleared ? 0 : size; i < size + 128; i++)
+					Assert.AreEqual (i < size ? 0 : 0x11, Marshal.ReadByte (ptr, i), message + " " + i);
+			} finally {
+				Marshal.FreeHGlobal (ptr);
+			}
+		}
+
+		static void CheckStringFields (IntPtr ptr, string expected, string message)
+		{
+			// Every string of StringContainer, except the null one at the end of the array
+			var seen = new global::System.Collections.Generic.HashSet<IntPtr> ();
+			for (int i = 0; i < 11; i++) {
+				IntPtr field = Marshal.ReadIntPtr (ptr, i * IntPtr.Size);
+				if (i == 9) {
+					Assert.AreEqual (IntPtr.Zero, field, message + " null");
+					continue;
+				}
+				Assert.IsTrue (seen.Add (field), message + " copy " + i);
+				Assert.AreEqual (expected, Marshal.PtrToStringUni (field), message + " value " + i);
+			}
+		}
+
+		[Test]
+		public void StructureToPtrCopiesStrings ()
+		{
+			string value = new string ("tools".ToCharArray ());
+			int size = Marshal.SizeOf (typeof (StringContainer));
+			Assert.AreEqual (11 * IntPtr.Size, size, "#1");
+			IntPtr ptr = Marshal.AllocHGlobal (size);
+			try {
+				FillMemory (ptr, size, 0x11);
+				Marshal.StructureToPtr (CreateStringContainer (value), ptr, false);
+				CheckStringFields (ptr, value, "#2");
+
+				Marshal.WriteInt16 (Marshal.ReadIntPtr (ptr), 'X');
+				Assert.AreEqual ("tools", value, "#3");
+				var read = (StringContainer) Marshal.PtrToStructure (ptr, typeof (StringContainer));
+				Assert.AreEqual ("Xools", read.Inherited, "#4");
+				Assert.AreEqual ("tools", read.Class.Second, "#5");
+				Assert.AreEqual ("tools", read.Array [1].First, "#6");
+
+				Marshal.StructureToPtr (CreateStringContainer (value), ptr, true);
+				CheckStringFields (ptr, value, "#7");
+
+				Marshal.DestroyStructure (ptr, typeof (StringContainer));
+				for (int i = 0; i < 11; i++)
+					Assert.AreEqual (IntPtr.Zero, Marshal.ReadIntPtr (ptr, i * IntPtr.Size), "#8 " + i);
+				Marshal.DestroyStructure (ptr, typeof (StringContainer));
+			} finally {
+				Marshal.FreeHGlobal (ptr);
+			}
+		}
+
+		[Test]
+		public void StructureToPtrNullEmbeddedFields ()
+		{
+			int size = Marshal.SizeOf (typeof (StringContainer));
+			IntPtr ptr = Marshal.AllocHGlobal (size);
+			try {
+				FillMemory (ptr, size, 0x11);
+				Marshal.StructureToPtr (new StringContainer (), ptr, false);
+				for (int i = 0; i < 11; i++)
+					Assert.AreEqual (IntPtr.Zero, Marshal.ReadIntPtr (ptr, i * IntPtr.Size), "#1 " + i);
+				Marshal.DestroyStructure (ptr, typeof (StringContainer));
+
+				var container = CreateStringContainer ("tools");
+				container.Array = new StringPair [1];
+				try {
+					Marshal.StructureToPtr (container, ptr, false);
+					Assert.Fail ("#2");
+				} catch (ArgumentException) {
+				}
+			} finally {
+				Marshal.FreeHGlobal (ptr);
+			}
+		}
+
+		[Test]
+		public void StructureToPtrNullArrays ()
+		{
+			CheckNullArray (new UnicodeCharArray (), true, "Unicode");
+			CheckNullArray (new AnsiCharArray (), true, "Ansi");
+		}
+
+		[Test]
+		public void StructureToPtrNullInterfaceArray ()
+		{
+			// Mono does not give the right size, so only check that nothing is written after it
+			CheckNullArray (new InterfaceArray (), false, "Interface");
+		}
+
+		[DllImport ("user32", CharSet = CharSet.Unicode)]
+		static extern IntPtr CallWindowProcW (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [Out] char[] text);
+
+		[Test]
+		public void OutUnicodeCharArrayKeepsItsContent ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			var text = new char[] { 'a', 'b', 'c' };
+			PointerCallback callback = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr array) {
+				Marshal.WriteInt16 (array, 'X');
+				return IntPtr.Zero;
+			};
+			CallWindowProcW (callback, IntPtr.Zero, 0, IntPtr.Zero, text);
+			Assert.AreEqual ("Xbc", new string (text));
+		}
+
+		[DllImport ("user32")]
+		static extern IntPtr CallWindowProcW (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, ref StringPair pair);
+
+		[DllImport ("user32")]
+		static extern IntPtr CallWindowProcW (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [In, Out] StringPair[] pairs);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallWindowProcOut (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [Out] StringPair[] pairs);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallWindowProcOut (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [Out] StringPairClass pair);
+
+		[Test]
+		public void StructureStringsAreCopiedForNativeCallee ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			string value = new string ("tools".ToCharArray ());
+			string received = null;
+			bool copied = false;
+
+			PointerCallback replace = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr pair) {
+				IntPtr first = Marshal.ReadIntPtr (pair), second = Marshal.ReadIntPtr (pair, IntPtr.Size);
+				received = Marshal.PtrToStringUni (first) + "," + Marshal.PtrToStringUni (second);
+				copied = first != second;
+				if (copied) {
+					Marshal.FreeCoTaskMem (first);
+					Marshal.WriteInt16 (second, 'X');
+				}
+				Marshal.WriteIntPtr (pair, Marshal.StringToCoTaskMemUni ("new"));
+				return IntPtr.Zero;
+			};
+			var argument = new StringPair (value, value);
+			CallWindowProcW (replace, IntPtr.Zero, 0, IntPtr.Zero, ref argument);
+			Assert.AreEqual ("tools,tools", received, "#1");
+			Assert.IsTrue (copied, "#2");
+			Assert.AreEqual ("new", argument.First, "#3");
+			Assert.AreEqual ("Xools", argument.Second, "#4");
+			Assert.AreEqual ("tools", value, "#5");
+
+			var array = new StringPair[] { new StringPair (value, value) };
+			CallWindowProcW (replace, IntPtr.Zero, 0, IntPtr.Zero, array);
+			Assert.IsTrue (copied, "#6");
+			Assert.AreEqual ("new", array [0].First, "#7");
+			Assert.AreEqual ("Xools", array [0].Second, "#8");
+			Assert.AreEqual ("tools", value, "#9");
+		}
+
+		[Test]
+		public void OutStructureStringsAreNotPassedIn ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			IntPtr received = (IntPtr) 1;
+			PointerCallback callback = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr pair) {
+				received = Marshal.ReadIntPtr (pair);
+				Marshal.WriteIntPtr (pair, IntPtr.Size, Marshal.StringToCoTaskMemUni ("new"));
+				return IntPtr.Zero;
+			};
+			var array = new StringPair[] { new StringPair ("tools", "tools") };
+			CallWindowProcOut (callback, IntPtr.Zero, 0, IntPtr.Zero, array);
+			Assert.AreEqual (IntPtr.Zero, received, "#1");
+			Assert.IsNull (array [0].First, "#2");
+			Assert.AreEqual ("new", array [0].Second, "#3");
+
+			received = (IntPtr) 1;
+			var argument = new StringPairClass { First = "tools", Second = "tools" };
+			CallWindowProcOut (callback, IntPtr.Zero, 0, IntPtr.Zero, argument);
+			Assert.AreEqual (IntPtr.Zero, received, "#4");
+			Assert.IsNull (argument.First, "#5");
+			Assert.AreEqual ("new", argument.Second, "#6");
+		}
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate IntPtr RefPairCallback (IntPtr hwnd, int msg, IntPtr wParam, ref StringPair pair);
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate IntPtr InPairCallback (IntPtr hwnd, int msg, IntPtr wParam, [In] ref StringPair pair);
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate IntPtr OutPairCallback (IntPtr hwnd, int msg, IntPtr wParam, out StringPair pair);
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate IntPtr InOutPairCallback (IntPtr hwnd, int msg, IntPtr wParam, [In, Out] StringPairClass pair);
+
+		[DllImport ("user32")]
+		static extern IntPtr CallWindowProcW (IntPtr callback, IntPtr hwnd, int msg, IntPtr wParam, [In, Out] IntPtr[] pair);
+
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate IntPtr InOutDelegateCallback (IntPtr hwnd, int msg, IntPtr wParam, [In, Out] PointerCallback inner);
+
+		[DllImport ("user32")]
+		static extern IntPtr CallWindowProcW (InOutDelegateCallback callback, IntPtr hwnd, int msg, IntPtr wParam, IntPtr inner);
+
+		[Test]
+		public void InOutDelegateToNative ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			PointerCallback inner = delegate { return (IntPtr) 5; };
+			InOutDelegateCallback callback = delegate (IntPtr hwnd, int msg, IntPtr wParam, PointerCallback p) {
+				return p (hwnd, msg, wParam, IntPtr.Zero);
+			};
+			Assert.AreEqual ((IntPtr) 5, CallWindowProcW (callback, IntPtr.Zero, 0, IntPtr.Zero, Marshal.GetFunctionPointerForDelegate (inner)));
+			GC.KeepAlive (inner);
+		}
+
+		static IntPtr[] CallWithPair (Delegate callback, IntPtr first, IntPtr second)
+		{
+			var pair = new IntPtr[] { first, second };
+			CallWindowProcW (Marshal.GetFunctionPointerForDelegate (callback), IntPtr.Zero, 0, IntPtr.Zero, pair);
+			GC.KeepAlive (callback);
+			return pair;
+		}
+
+		static IntPtr SetPair (IntPtr hwnd, int msg, IntPtr wParam, ref StringPair pair)
+		{
+			pair.Second = pair.First == null ? "tools" : null;
+			pair.First = "tools";
+			return IntPtr.Zero;
+		}
+
+		static IntPtr ChangePairClass (IntPtr hwnd, int msg, IntPtr wParam, [In, Out] StringPairClass pair)
+		{
+			pair.Second = pair.First == "old" ? "tools" : null;
+			pair.First = "tools";
+			return IntPtr.Zero;
+		}
+
+		static IntPtr ChangePair (IntPtr hwnd, int msg, IntPtr wParam, [In, Out] ref StringPair pair)
+		{
+			pair.Second = pair.First;
+			return IntPtr.Zero;
+		}
+
+		[Test]
+		public void StructureStringsAreCopiedForNativeCaller ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			string value = new string ("tools".ToCharArray ());
+
+			IntPtr[] pair = CallWithPair (new OutPairCallback (delegate (IntPtr hwnd, int msg, IntPtr wParam, out StringPair p) {
+				p = new StringPair (value, value);
+				return IntPtr.Zero;
+			}), IntPtr.Zero, IntPtr.Zero);
+			Assert.AreNotEqual (pair [0], pair [1], "#1");
+			CheckOwnedString (pair [0], value, "#2");
+			CheckOwnedString (pair [1], value, "#3");
+
+			pair = CallWithPair (new RefPairCallback (delegate (IntPtr hwnd, int msg, IntPtr wParam, ref StringPair p) {
+				p = new StringPair (value, p.First == "old" ? value : null);
+				return IntPtr.Zero;
+			}), Marshal.StringToCoTaskMemUni ("old"), Marshal.StringToCoTaskMemUni ("old"));
+			Assert.AreNotEqual (pair [0], pair [1], "#4");
+			CheckOwnedString (pair [0], value, "#5");
+			CheckOwnedString (pair [1], value, "#6");
+
+			pair = CallWithPair (new InOutPairCallback (ChangePairClass), Marshal.StringToCoTaskMemUni ("old"), IntPtr.Zero);
+			Assert.AreNotEqual (pair [0], pair [1], "#7");
+			CheckOwnedString (pair [0], value, "#8");
+			CheckOwnedString (pair [1], value, "#9");
+
+			// [In, Out] on the managed method does not hide the strings of the caller
+			pair = CallWithPair (new RefPairCallback (ChangePair), Marshal.StringToCoTaskMemUni ("tools"), IntPtr.Zero);
+			Assert.AreNotEqual (pair [0], pair [1], "#10");
+			CheckOwnedString (pair [0], value, "#11");
+			CheckOwnedString (pair [1], value, "#12");
+
+			// [In] : the structure still belongs to the caller
+			IntPtr old = Marshal.StringToCoTaskMemUni ("old");
+			pair = CallWithPair (new InPairCallback (delegate (IntPtr hwnd, int msg, IntPtr wParam, ref StringPair p) {
+				p = new StringPair (value, value);
+				return IntPtr.Zero;
+			}), old, IntPtr.Zero);
+			Assert.AreEqual (old, pair [0], "#13");
+			Assert.AreEqual (IntPtr.Zero, pair [1], "#14");
+			Assert.AreEqual ("old", Marshal.PtrToStringUni (old), "#15");
+
+			// [Out] on the delegate : the structure of the caller has no value yet
+			pair = CallWithPair (Delegate.CreateDelegate (typeof (OutPairCallback), typeof (MarshalTest).GetMethod ("SetPair", global::System.Reflection.BindingFlags.Static | global::System.Reflection.BindingFlags.NonPublic)), old, IntPtr.Zero);
+			CheckOwnedString (pair [0], value, "#16");
+			CheckOwnedString (pair [1], value, "#17");
+			Assert.AreEqual ("old", Marshal.PtrToStringUni (old), "#18");
+			Marshal.FreeCoTaskMem (old);
+		}
+
 		[DllImport ("oleaut32")]
 		static extern int CreateErrorInfo (out IntPtr errorInfo);
 
