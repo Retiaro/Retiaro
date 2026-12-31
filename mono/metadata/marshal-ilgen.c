@@ -801,7 +801,7 @@ conv_to_icall (MonoMarshalConv conv, int *ind_store_type)
 	return MONO_JIT_ICALL_ZeroIsReserved;
 }
 
-/* Same as conv_to_icall, for strings that the native caller frees */
+/* Same as conv_to_icall, for strings that are freed after the call */
 static MonoJitICallId
 conv_to_icall_copy (MonoMarshalConv conv, int *ind_store_type)
 {
@@ -2645,7 +2645,10 @@ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
 					mono_mb_emit_ldloc (mb, src_var);
 					mono_mb_emit_ldloc (mb, index_var);
 					mono_mb_emit_byte (mb, CEE_LDELEM_REF);
-					mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
+					if (mono_marshal_need_free (m_class_get_byval_arg (eklass), m->piinfo, spec) || (!t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT)))
+						mono_mb_emit_icall_id (mb, conv_to_icall_copy (conv, &stind_op));
+					else
+						mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
 					mono_mb_emit_byte (mb, stind_op);
 				}
 			} else {

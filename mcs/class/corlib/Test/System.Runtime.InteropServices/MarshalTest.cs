@@ -1766,6 +1766,97 @@ namespace MonoTests.System.Runtime.InteropServices
 			GC.KeepAlive (callback);
 		}
 
+		[UnmanagedFunctionPointer (CallingConvention.StdCall)]
+		delegate IntPtr PointerCallback (IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+		[DllImport ("user32")]
+		static extern IntPtr CallWindowProcW (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [In, Out, MarshalAs (UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] strings);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallWindowProcT (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [In, Out, MarshalAs (UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPTStr)] string[] strings);
+
+		[DllImport ("user32", EntryPoint = "CallWindowProcW")]
+		static extern IntPtr CallWindowProcIn (PointerCallback callback, IntPtr hwnd, int msg, IntPtr wParam, [In, MarshalAs (UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPTStr)] string[] strings);
+
+		static void CheckInOutStringArray (Action<PointerCallback, string[]> call, string message)
+		{
+			string value = new string ("tools".ToCharArray ());
+			var strings = new string[] { value, value, null };
+			string received = null;
+			bool copied = false;
+
+			PointerCallback replace = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr array) {
+				IntPtr first = Marshal.ReadIntPtr (array), second = Marshal.ReadIntPtr (array, IntPtr.Size), third = Marshal.ReadIntPtr (array, 2 * IntPtr.Size);
+				received = Marshal.PtrToStringUni (first) + "," + Marshal.PtrToStringUni (second) + "," + (third == IntPtr.Zero);
+				copied = first != second;
+				if (copied) {
+					Marshal.FreeCoTaskMem (first);
+					Marshal.FreeCoTaskMem (second);
+				}
+				Marshal.WriteIntPtr (array, IntPtr.Zero);
+				Marshal.WriteIntPtr (array, IntPtr.Size, Marshal.StringToCoTaskMemUni ("second"));
+				Marshal.WriteIntPtr (array, 2 * IntPtr.Size, Marshal.StringToCoTaskMemUni ("third"));
+				return IntPtr.Zero;
+			};
+			call (replace, strings);
+			Assert.AreEqual ("tools,tools,True", received, message + " received");
+			Assert.IsTrue (copied, message + " copied");
+			Assert.AreEqual (new string[] { null, "second", "third" }, strings, message + " replaced");
+
+			strings = new string[] { value, null };
+			PointerCallback write = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr array) {
+				Marshal.WriteInt16 (Marshal.ReadIntPtr (array), 'X');
+				return IntPtr.Zero;
+			};
+			call (write, strings);
+			Assert.AreEqual (new string[] { "Xools", null }, strings, message + " written");
+			Assert.AreEqual ("tools", value, message + " managed string");
+
+			PointerCallback nothing = delegate { return IntPtr.Zero; };
+			strings = new string[] { value, null, "" };
+			call (nothing, strings);
+			Assert.AreEqual (new string[] { "tools", null, "" }, strings, message + " unchanged");
+			call (nothing, new string[0]);
+			call (nothing, null);
+		}
+
+		[Test]
+		public void InOutStringArray ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			CheckInOutStringArray ((callback, strings) => CallWindowProcW (callback, IntPtr.Zero, 0, IntPtr.Zero, strings), "LPWStr");
+			CheckInOutStringArray ((callback, strings) => CallWindowProcT (callback, IntPtr.Zero, 0, IntPtr.Zero, strings), "LPTStr");
+		}
+
+		[Test]
+		public void InStringArray ()
+		{
+			if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+				Assert.Ignore ("CallWindowProc needs Windows.");
+
+			string value = new string ("tools".ToCharArray ());
+			var strings = new string[] { value, value, null };
+			string received = null;
+			bool copied = false;
+
+			PointerCallback callback = delegate (IntPtr hwnd, int msg, IntPtr wParam, IntPtr array) {
+				IntPtr first = Marshal.ReadIntPtr (array), second = Marshal.ReadIntPtr (array, IntPtr.Size);
+				received = Marshal.PtrToStringUni (first) + "," + Marshal.PtrToStringUni (second);
+				copied = first != second;
+				if (!copied) {
+					Marshal.WriteIntPtr (array, IntPtr.Zero);
+					Marshal.WriteIntPtr (array, IntPtr.Size, IntPtr.Zero);
+				}
+				return IntPtr.Zero;
+			};
+			CallWindowProcIn (callback, IntPtr.Zero, 0, IntPtr.Zero, strings);
+			Assert.AreEqual ("tools,tools", received, "#1");
+			Assert.IsTrue (copied, "#2");
+			Assert.AreEqual (new string[] { "tools", "tools", null }, strings, "#3");
+		}
+
 		[DllImport ("oleaut32")]
 		static extern int CreateErrorInfo (out IntPtr errorInfo);
 
