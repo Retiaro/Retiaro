@@ -9,8 +9,10 @@ Imports Microsoft.VisualBasic.CompilerServices
 Imports Microsoft.VisualBasic.CompilerServices.ExceptionUtils
 Imports Microsoft.VisualBasic.CompilerServices.Utils
 
+#If Not MONO Then
 <Assembly: System.Reflection.AssemblyInformationalVersion("5.0301.0.0")> 
 <Assembly: System.Reflection.AssemblyFileVersion("5.0301.0.0")> 
+#End If
 
 Namespace Microsoft.VisualBasic
 

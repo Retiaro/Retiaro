@@ -2331,9 +2331,15 @@ RedimAndExit:
 
             Else
                 'We do not use StringBuilder here because embedded NULLs cause an early termination of the string
+#If MONO Then
+                Dim charsDest() As Char = New String(" "c, length).ToCharArray()
+                lenDest = UnsafeNativeMethods.LCMapString(lcid, dwMapFlags, sSrc, length, charsDest, length)
+                Return New String(charsDest)
+#Else
                 sDest = New String(" "c, length)
                 lenDest = UnsafeNativeMethods.LCMapString(lcid, dwMapFlags, sSrc, length, sDest, length)
                 Return sDest
+#End If
             End If
 
         End Function

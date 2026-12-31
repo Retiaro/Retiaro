@@ -23,7 +23,9 @@ Imports System.Runtime.Versioning
 
 'REVIEW VSW#395753:  attributes on all the members
 'REVIEW VSW#395754:  thread safety for everything
+#If Not MONO Then
 <Assembly: TargetFramework("WindowsPhone,Version=v8.0", FrameworkDisplayName:="Windows Phone 8.0")> 
+#End If
 
 Namespace Microsoft.VisualBasic.CompilerServices
 

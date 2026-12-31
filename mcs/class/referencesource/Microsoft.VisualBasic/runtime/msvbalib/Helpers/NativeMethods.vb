@@ -61,12 +61,20 @@ Namespace Microsoft.VisualBasic.CompilerServices
             SetFocus _
                 Lib "user32" (ByVal hwnd As IntPtr) As IntPtr
 
+#If MONO Then
+        <SecurityCritical()> _
+        <ResourceExposure(ResourceScope.Machine)> _
+        <DllImport("user32", CharSet:=CharSet.Unicode, EntryPoint:="FindWindowW", SetLastError:=True)> _
+        Friend Shared Function FindWindow(ByVal lpClassName As String, ByVal lpWindowName As String) As IntPtr
+        End Function
+#Else
         <SecurityCritical()> _
         <ResourceExposure(ResourceScope.Machine)> _
         <PreserveSig()> _
         Friend Declare Auto Function _
             FindWindow _
                 Lib "user32" (ByVal lpClassName As String, ByVal lpWindowName As String) As IntPtr
+#End If
 
         <SecurityCritical()> _
         <ResourceExposure(ResourceScope.None)> _

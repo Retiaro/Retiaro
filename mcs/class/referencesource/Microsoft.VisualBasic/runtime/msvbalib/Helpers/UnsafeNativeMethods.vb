@@ -21,12 +21,21 @@ Namespace Microsoft.VisualBasic.CompilerServices
                 Lib "kernel32" Alias "LCMapStringA" (ByVal Locale As Integer, ByVal dwMapFlags As Integer, _
                     <MarshalAs(UnmanagedType.LPArray)> ByVal lpSrcStr As Byte(), ByVal cchSrc As Integer, <MarshalAs(UnmanagedType.LPArray)> ByVal lpDestStr As Byte(), ByVal cchDest As Integer) As Integer
 
+#If MONO Then
+        <SecurityCritical()> _
+        <ResourceExposure(ResourceScope.Machine)> _
+        <DllImport("kernel32", CharSet:=CharSet.Unicode, EntryPoint:="LCMapStringW", SetLastError:=True)> _
+        Friend Shared Function LCMapString(ByVal Locale As Integer, ByVal dwMapFlags As Integer, _
+                    ByVal lpSrcStr As String, ByVal cchSrc As Integer, <Out()> ByVal lpDestStr As Char(), ByVal cchDest As Integer) As Integer
+        End Function
+#Else
         <SecurityCritical()> _
         <ResourceExposure(ResourceScope.Machine)> _
         <PreserveSig()> _
         Friend Declare Auto Function LCMapString _
                 Lib "kernel32" (ByVal Locale As Integer, ByVal dwMapFlags As Integer, _
                     ByVal lpSrcStr As String, ByVal cchSrc As Integer, ByVal lpDestStr As String, ByVal cchDest As Integer) As Integer
+#End If
 
         <SecurityCritical()> _
         <ResourceExposure(ResourceScope.Machine)> _

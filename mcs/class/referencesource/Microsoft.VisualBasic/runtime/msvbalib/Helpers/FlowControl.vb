@@ -389,6 +389,10 @@ NotEnumType:
                     GetResourceString(ResID.SyncLockRequiresReferenceType1, VBFriendlyName(Expression.GetType)))
             End If
         End Sub
+#ElseIf MONO Then
+        Public Shared Sub CheckForSyncLockOnValueType(ByVal Expression As Object)
+            FlowControl.CheckForSyncLockOnValueType(Expression)
+        End Sub
 #End If
 
 #If TELESTO And Not NETCORE Then

@@ -110,7 +110,7 @@ namespace MonoTests.Microsoft_VisualBasic.MyServices
 			Assert.AreEqual ("HKEY_CURRENT_USER", currentuser.Name, "CurrentUser");
 			
 			dyndata = registry.DynData;
-			Assert.AreEqual ("HKEY_DYN_DATA", dyndata.Name, "DynData");
+			Assert.IsNull (dyndata, "DynData");
 			
 			localmachine = registry.LocalMachine;
 			Assert.AreEqual ("HKEY_LOCAL_MACHINE", localmachine.Name, "LocalMachine");

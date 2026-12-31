@@ -446,6 +446,9 @@ Namespace Microsoft.VisualBasic.ApplicationServices
             If Not Me.IsSingleInstance Then
                 DoApplicationModel() 'This isn't a Single-Instance application
             Else 'This is a Single-Instance application
+#If MONO Then
+                RunSingleInstance(GetApplicationInstanceID(Assembly.GetCallingAssembly), commandLine)
+#Else
                 Dim ApplicationInstanceID As String = GetApplicationInstanceID(Assembly.GetCallingAssembly) 'Note: Must pass the calling assembly from here so we can get the running app.  Otherwise, can break single instance - see hosting problem in Whidbey 415231
                 m_MemoryMappedID = ApplicationInstanceID & "Map"
                 Dim SemaphoreID As String = ApplicationInstanceID & "Event"
@@ -535,8 +538,36 @@ Namespace Microsoft.VisualBasic.ApplicationServices
                     ObtainedSignal = m_MessageRecievedSemaphore.WaitOne(ATTACH_TIMEOUT, False)
                     If Not ObtainedSignal Then Throw New CantStartSingleInstanceException
                 End If
+#End If
             End If 'Single-Instance application
         End Sub
+
+#If MONO Then
+        Private Sub RunSingleInstance(ByVal ApplicationInstanceID As String, ByVal commandLine As String())
+            Dim PipeServer As System.IO.Pipes.NamedPipeServerStream = Nothing
+            Dim TokenSource As New CancellationTokenSource()
+            If TryCreatePipeServer(ApplicationInstanceID, PipeServer) Then
+                Using PipeServer
+                    m_StartNextInstanceCallback = New SendOrPostCallback(AddressOf Me.OnStartupNextInstanceMarshallingAdaptor)
+                    Dim AsyncOp As AsyncOperation = AsyncOperationManager.CreateOperation(Nothing)
+                    Dim Connections As System.Threading.Tasks.Task = WaitForClientConnectionsAsync(PipeServer, _
+                        Sub(Args) AsyncOp.Post(RunNextInstanceDelegate, New System.Collections.ObjectModel.ReadOnlyCollection(Of String)(Args)), TokenSource.Token)
+                    Try
+                        DoApplicationModel()
+                    Finally
+                        TokenSource.Cancel()
+                    End Try
+                End Using
+            Else
+                TokenSource.CancelAfter(SECOND_INSTANCE_TIMEOUT)
+                Try
+                    SendSecondInstanceArgsAsync(ApplicationInstanceID, commandLine, TokenSource.Token).GetAwaiter().GetResult()
+                Catch ex As Exception
+                    Throw New CantStartSingleInstanceException
+                End Try
+            End If
+        End Sub
+#End If
 
         '''**************************************************************************
         ''' ;OpenForms
@@ -1480,6 +1511,12 @@ Namespace Microsoft.VisualBasic.ApplicationServices
         ''' <remarks></remarks>
         <SecurityCritical()> _
         Private Function GetApplicationInstanceID(ByVal Entry As Assembly) As String
+#If MONO Then
+            Dim Attribute As System.Runtime.InteropServices.GuidAttribute = DirectCast(System.Attribute.GetCustomAttribute(Entry, GetType(System.Runtime.InteropServices.GuidAttribute)), System.Runtime.InteropServices.GuidAttribute)
+            Dim Id As String = If(Attribute Is Nothing, Entry.ManifestModule.ModuleVersionId.ToString(), Attribute.Value)
+            Dim Version As Version = Entry.GetName().Version
+            Return Id & Version.Major & "." & Version.Minor
+#Else
             'CONSIDER: We may want to make this public so users can set up what single instance means to them, e.g. for us, seperate paths mean different instances, etc.
 
             Dim Permissions As New System.Security.PermissionSet(PermissionState.None)
@@ -1500,6 +1537,7 @@ Namespace Microsoft.VisualBasic.ApplicationServices
             'So it isn't necessary to make the session id part of the unique name that identifies a 
 
             Return Guid.ToString + VersionParts(0) + "." + VersionParts(1)  'Re: version parts, we have the major, minor, build, revision.  We key off major+minor.
+#End If
         End Function
 
         ''' ;ChannelType
