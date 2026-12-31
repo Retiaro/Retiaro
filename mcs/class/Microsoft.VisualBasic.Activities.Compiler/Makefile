@@ -3,7 +3,8 @@ SUBDIRS =
 include ../../build/rules.make
 
 LIBRARY = Microsoft.VisualBasic.Activities.Compiler.dll
-LIB_REFS = System System.Core Microsoft.VisualBasic Facades/netstandard
+LIB_REFS = System System.Core Microsoft.VisualBasic
+API_BIN_REFS = Facades/netstandard
 KEYFILE = ../msfinal.pub
 ROSLYN_DIR = $(dir $(CSC_LOCATION))
 LIB_MCS_FLAGS = \
