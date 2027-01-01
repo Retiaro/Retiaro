@@ -61,18 +61,10 @@ namespace System.Web.Configuration {
 		}
 		
 		const int SAVE_LOCATIONS_CHECK_INTERVAL = 6000; // milliseconds
-		const int SECTION_CACHE_LOCK_TIMEOUT = 200; // milliseconds
-
-		static readonly char[] pathTrimChars = { '/' };
 		static readonly object suppressAppReloadLock = new object ();
 		static readonly object saveLocationsCacheLock = new object ();
-		static readonly object getSectionLock = new object ();
-		
-		// See comment for the cacheLock field at top of System.Web.Caching/Cache.cs
-		static readonly ReaderWriterLockSlim sectionCacheLock;
-
 		static IInternalConfigConfigurationFactory configFactory;
-		static Hashtable configurations = Hashtable.Synchronized (new Hashtable ());
+		static IConfigSystem runtimeSystem;
 		static Hashtable configPaths = Hashtable.Synchronized (new Hashtable ());
 		static bool suppressAppReload;
 		static Dictionary <string, DateTime> saveLocationsCache;
@@ -87,30 +79,10 @@ namespace System.Web.Configuration {
 			}
 		}
 
-		const int DEFAULT_SECTION_CACHE_SIZE = 100;
-		const string CACHE_SIZE_OVERRIDING_KEY = "MONO_ASPNET_WEBCONFIG_CACHESIZE";
-		static LruCache<int, object> sectionCache;
-		
 		static WebConfigurationManager ()
 		{
-			var section_cache_size = DEFAULT_SECTION_CACHE_SIZE;
-			int section_cache_size_override;
-			bool size_overriden = false;
-			if (int.TryParse (Environment.GetEnvironmentVariable (CACHE_SIZE_OVERRIDING_KEY), out section_cache_size_override)) {
-				section_cache_size = section_cache_size_override;
-				size_overriden = true;
-				Console.WriteLine ("WebConfigurationManager's LRUcache Size overriden to: {0} (via {1})", section_cache_size_override, CACHE_SIZE_OVERRIDING_KEY);
-			}
-			sectionCache = new LruCache<int, object> (section_cache_size);
-			string eviction_warning = "WebConfigurationManager's LRUcache evictions count reached its max size";
-			if (!size_overriden)
-				eviction_warning += String.Format ("{0}Cache Size: {1} (overridable via {2})",
-				                                   Environment.NewLine, section_cache_size, CACHE_SIZE_OVERRIDING_KEY);
-			sectionCache.EvictionWarning = eviction_warning;
-
-			configFactory = ConfigurationManager.ConfigurationFactory;
-			_Configuration.SaveStart += ConfigurationSaveHandler;
-			_Configuration.SaveEnd += ConfigurationSaveHandler;
+			configFactory = (IInternalConfigConfigurationFactory) CreateInternal ("InternalConfigConfigurationFactory");
+			WebConfigurationHost.SaveEvent += ConfigurationSaveHandler;
 			
 			// Part of fix for bug #491531
 			Type type = Type.GetType ("System.Configuration.CustomizableFileSettingsProvider, System", false);
@@ -119,8 +91,23 @@ namespace System.Web.Configuration {
 				if (fi != null && fi.FieldType == Type.GetType ("System.Type"))
 					fi.SetValue (null, typeof (ApplicationSettingsConfigurationFileMap));
 			}
+		}
 
-			sectionCacheLock = new ReaderWriterLockSlim ();
+		static object CreateInternal (string name)
+		{
+			return Activator.CreateInstance (typeof (IConfigSystem).Assembly.GetType ("System.Configuration.Internal." + name, true), true);
+		}
+
+		static IConfigSystem RuntimeSystem {
+			get {
+				IConfigSystem system = Volatile.Read (ref runtimeSystem);
+				if (system != null)
+					return system;
+
+				system = (IConfigSystem) CreateInternal ("ConfigSystem");
+				system.Init (typeof (WebConfigurationHost));
+				return Interlocked.CompareExchange (ref runtimeSystem, system, null) ?? system;
+			}
 		}
 
 		static void ReenableWatcherOnConfigLocation (object state)
@@ -144,20 +131,19 @@ namespace System.Web.Configuration {
 				saveLocationsTimer.Change (SAVE_LOCATIONS_CHECK_INTERVAL, SAVE_LOCATIONS_CHECK_INTERVAL);
 		}
 		
-		static void ConfigurationSaveHandler (_Configuration sender, ConfigurationSaveEventArgs args)
+		static void ConfigurationSaveHandler (string streamPath, bool start)
 		{
-			try {
-				sectionCacheLock.EnterWriteLock ();
-				sectionCache.Clear ();
-			} finally {
-				sectionCacheLock.ExitWriteLock ();
-			}
-			
+			if (!start)
+				Volatile.Write (ref runtimeSystem, null);
+
+			if (!IsWebApplication)
+				return;
+
 			lock (suppressAppReloadLock) {
 				string rootConfigPath = WebConfigurationHost.GetWebConfigFileName (HttpRuntime.AppDomainAppPath);
-				if (String.Compare (args.StreamPath, rootConfigPath, StringComparison.OrdinalIgnoreCase) == 0) {
-					SuppressAppReload (args.Start);
-					if (args.Start) {
+				if (String.Compare (streamPath, rootConfigPath, StringComparison.OrdinalIgnoreCase) == 0) {
+					SuppressAppReload (start);
+					if (start) {
 						HttpApplicationFactory.DisableWatcher (VirtualPathUtility.RemoveTrailingSlash (HttpRuntime.AppDomainAppPath), "?eb.?onfig");
 
 						lock (saveLocationsCacheLock) {
@@ -260,14 +246,7 @@ namespace System.Web.Configuration {
 			if (!fweb && !String.IsNullOrEmpty (path))
 				path = FindWebConfig (path, out inAnotherApp);
 
-			string confKey = path + site + locationSubPath + server + userName + password;
-			_Configuration conf = null;
-			conf = (_Configuration) configurations [confKey];
-			if (conf == null) {
-				conf = ConfigurationFactory.Create (typeof (WebConfigurationHost), null, path, site, locationSubPath, server, userName, password, inAnotherApp);
-				configurations [confKey] = conf;
-			}
-			return conf;
+			return ConfigurationFactory.Create (typeof (WebConfigurationHost), null, path, site, locationSubPath, server, userName, password, inAnotherApp);
 		}
 
 		public static _Configuration OpenMappedWebConfiguration (WebConfigurationFileMap fileMap, string path)
@@ -324,7 +303,7 @@ namespace System.Web.Configuration {
 				return GetApplicationSection (sectionName);
 
 			HttpContext context = HttpContext.Current;
-			return GetSection (sectionName, GetCurrentPath (context), context);
+			return GetSection (sectionName, GetCurrentPath (context));
 		}
 
 		static bool IsWebApplication {
@@ -333,111 +312,48 @@ namespace System.Web.Configuration {
 
 		static object GetApplicationSection (string sectionName)
 		{
-			return oldConfigSystem == null ? ConfigurationManager.GetSection (sectionName) : oldConfigSystem.GetSection (sectionName);
+			return ConfigurationManager.GetSection (sectionName);
 		}
 
 		public static object GetSection (string sectionName, string path)
 		{
-			return GetSection (sectionName, path, HttpContext.Current);
-		}
-
-		static bool LookUpLocation (string relativePath, ref _Configuration defaultConfiguration)
-		{
-			if (String.IsNullOrEmpty (relativePath))
-				return false;
-
-			_Configuration cnew = defaultConfiguration.FindLocationConfiguration (relativePath, defaultConfiguration);
-			if (cnew == defaultConfiguration)
-				return false;
-
-			defaultConfiguration = cnew;
-			return true;
-		}
-		
-		internal static object GetSection (string sectionName, string path, HttpContext context)
-		{
 			if (String.IsNullOrEmpty (sectionName))
 				return null;
-			
-			_Configuration c = OpenWebConfiguration (path, null, null, null, null, null, false);
-			string configPath = c.ConfigPath;
-			int baseCacheKey = 0;
-			int cacheKey;
-			bool pathPresent = !String.IsNullOrEmpty (path);
-			string locationPath = null;
 
-			if (pathPresent)
-				locationPath = "location_" + path;
-			
-			baseCacheKey = sectionName.GetHashCode ();
-			if (configPath != null)
-				baseCacheKey ^= configPath.GetHashCode ();
-			
-			try {
-				sectionCacheLock.EnterWriteLock ();
-				
-				object o;
-				if (pathPresent) {
-					cacheKey = baseCacheKey ^ locationPath.GetHashCode ();
-					if (sectionCache.TryGetValue (cacheKey, out o))
-						return o;
-				
-					cacheKey = baseCacheKey ^ path.GetHashCode ();
-					if (sectionCache.TryGetValue (cacheKey, out o))
-						return o;
-				}
-				
-				if (sectionCache.TryGetValue (baseCacheKey, out o))
-					return o;
-			} finally {
-				sectionCacheLock.ExitWriteLock ();
+			if (!IsWebApplication)
+				return GetApplicationSection (sectionName);
+
+			if (String.IsNullOrEmpty (path))
+				path = HttpRuntime.AppDomainAppVirtualPath;
+
+			return SettingsMappingManager.MapSection (GetRecord (path).GetSection (sectionName));
+		}
+
+		internal sealed class RequestRecord
+		{
+			public readonly IConfigSystem System;
+			public readonly string Path;
+			public readonly IInternalConfigRecord Record;
+
+			public RequestRecord (IConfigSystem system, string path)
+			{
+				System = system;
+				Path = path;
+				Record = system.Root.GetUniqueConfigRecord (WebConfigurationHost.GetConfigPathInApplication (path));
 			}
+		}
 
-			string cachePath = null;
-			if (pathPresent) {
-				string relPath;
-				
-				if (VirtualPathUtility.IsRooted (path)) {
-					if (path [0] == '~')
-						relPath = path.Length > 1 ? path.Substring (2) : String.Empty;
-					else if (path [0] == '/')
-						relPath = path.Substring (1);
-					else
-						relPath = path;
-				} else
-					relPath = path;
+		static IInternalConfigRecord GetRecord (string path)
+		{
+			IConfigSystem system = RuntimeSystem;
+			HttpContext context = HttpContext.Current;
+			if (context == null)
+				return new RequestRecord (system, path).Record;
 
-				HttpRequest req = context != null ? context.Request : null;
-				if (req != null) {
-					string vdir = VirtualPathUtility.GetDirectory (req.PathNoValidation);
-					if (vdir != null) {
-						vdir = vdir.TrimEnd (pathTrimChars);
-						if (String.Compare (c.ConfigPath, vdir, StringComparison.Ordinal) != 0 && LookUpLocation (vdir.Trim (pathTrimChars), ref c))
-							cachePath = path;
-					}
-				}
-				
-				if (LookUpLocation (relPath, ref c))
-					cachePath = locationPath;
-				else
-					cachePath = path;
-			}
-
-			ConfigurationSection section;
-			lock (getSectionLock) {
-				section = c.GetSection (sectionName);
-			}
-			if (section == null)
-				return null;
-
-			object value = SettingsMappingManager.MapSection (section.GetRuntimeObject ());
-			if (cachePath != null)
-				cacheKey = baseCacheKey ^ cachePath.GetHashCode ();
-			else
-				cacheKey = baseCacheKey;
-			
-			AddSectionToCache (cacheKey, value);
-			return value;
+			RequestRecord current = context.ConfigRecord;
+			if (current == null || current.System != system || !String.Equals (current.Path, path, StringComparison.Ordinal))
+				context.ConfigRecord = current = new RequestRecord (system, path);
+			return current.Record;
 		}
 		
 		static string MapPath (HttpRequest req, string virtualPath)
@@ -572,12 +488,6 @@ namespace System.Web.Configuration {
 			return ret;
 		}
 		
-		internal static void RemoveConfigurationFromCache (HttpContext ctx)
-		{
-			configurations.Remove (GetCurrentPath (ctx));
-		}
-
-
 		public static object GetWebApplicationSection (string sectionName)
 		{
 			if (!IsWebApplication)
@@ -601,32 +511,9 @@ namespace System.Web.Configuration {
 			get { return configFactory; }
 		}
 
-		static void AddSectionToCache (int key, object section)
-		{
-			object cachedSection;
-
-			bool locked = false;
-			try {
-				if (!sectionCacheLock.TryEnterWriteLock (SECTION_CACHE_LOCK_TIMEOUT))
-					return;
-				locked = true;
-
-				if (sectionCache.TryGetValue (key, out cachedSection) && cachedSection != null)
-					return;
-
-				sectionCache.Add (key, section);
-			} finally {
-				if (locked) {
-					sectionCacheLock.ExitWriteLock ();
-				}
-			}
-		}
-		
 #region stuff copied from WebConfigurationSettings
 		static internal IConfigurationSystem oldConfig;
-		static IInternalConfigSystem oldConfigSystem;
 		static Web20DefaultConfig config;
-		//static IInternalConfigSystem configSystem;
 		const BindingFlags privStatic = BindingFlags.NonPublic | BindingFlags.Static;
 		static readonly object lockobj = new object ();
 
@@ -653,20 +540,11 @@ namespace System.Web.Configuration {
 					config.Init ();
 				}
 
-				/* deal with the ConfigurationManager stuff */
-				{
-					HttpConfigurationSystem system = new HttpConfigurationSystem ();
-					Type t = typeof (ConfigurationManager);
-					MethodInfo changeConfig = t.GetMethod ("ChangeConfigurationSystem",
-									       privStatic);
+				if (!IsWebApplication)
+					return;
 
-					if (changeConfig == null)
-						throw new ConfigurationException ("Cannot find method CCS");
-
-					object [] args = new object [] {system};
-					oldConfigSystem = (IInternalConfigSystem) changeConfig.Invoke (null, args);
-					//configSystem = system;
-				}
+				var factory = (IInternalConfigSettingsFactory) CreateInternal ("InternalConfigSettingsFactory");
+				factory.SetConfigurationSystem (new HttpConfigurationSystem (), true);
 			}
 		}
 	}

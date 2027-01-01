@@ -93,10 +93,10 @@ namespace System.Configuration
 		private static void CreateUserConfigPath ()
 		{
 			/* Get one directory above the version directory. */
-			userRoamingPath = Path.GetDirectoryName(ClientConfigPaths.Current.RoamingConfigDirectory);
-			userLocalPath = Path.GetDirectoryName(ClientConfigPaths.Current.LocalConfigDirectory);
+			userRoamingPath = Path.GetDirectoryName(ConfigurationManagerInternalFactory.Instance.ExeRoamingConfigDirectory);
+			userLocalPath = Path.GetDirectoryName(ConfigurationManagerInternalFactory.Instance.ExeLocalConfigDirectory);
 
-			string versionName = ClientConfigPaths.Current.ProductVersion;
+			string versionName = ConfigurationManagerInternalFactory.Instance.ExeProductVersion;
 			string prevVersionRoaming = PrevVersionPath (userRoamingPath, versionName);
 			string prevVersionLocal = PrevVersionPath (userLocalPath, versionName);
 			
@@ -184,6 +184,8 @@ namespace System.Configuration
 			userSection = cnf as ClientSettingsSection;
 			if (userSection == null) {
 				userSection = new ClientSettingsSection ();
+				userSection.SectionInformation.AllowExeDefinition = ConfigurationAllowExeDefinition.MachineToLocalUser;
+				userSection.SectionInformation.RequirePermission = false;
 				userGroup.Sections.Add (class_name, userSection);
 			}
 
@@ -224,8 +226,10 @@ namespace System.Configuration
 					throw new NotImplementedException ();
 				}
 			}
-			if (hasChanges)
-				config.Save (ConfigurationSaveMode.Minimal, true);
+			if (hasChanges) {
+				userSection.SectionInformation.ForceSave = true;
+				config.Save (ConfigurationSaveMode.Minimal);
+			}
 		}
 
 		// NOTE: We should add here all the chars that are valid in a name of a class (Ecma-wise),

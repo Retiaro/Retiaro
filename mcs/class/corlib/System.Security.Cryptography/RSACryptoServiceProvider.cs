@@ -404,7 +404,7 @@ namespace System.Security.Cryptography {
 			// the key isn't persisted and we want it persisted
 			if ((persistKey) && (!persisted)) {
 				// save the current keypair
-				store.KeyValue = this.ToXmlString (!rsa.PublicOnly);
+				store.KeyValue = rsa.ToXmlString (!rsa.PublicOnly);
 				store.Save ();
 				persisted = true;
 			}

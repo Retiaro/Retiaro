@@ -67,8 +67,12 @@ namespace System.Configuration {
             [SuppressMessage("Microsoft.Security", "CA2106:SecureAsserts", Justification = "The callers do not expose this information without performing the appropriate demands themselves.")]
             get {
                 if (s_machineConfigFilePath == null) {
+#if MONO
+                    s_machineConfigFilePath = System.Runtime.InteropServices.RuntimeEnvironment.SystemConfigurationFile;
+#else
                     string directory = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory();
                     s_machineConfigFilePath = Path.Combine(Path.Combine(directory, MachineConfigSubdirectory), MachineConfigFilename);
+#endif
                 }
 
                 return s_machineConfigFilePath;

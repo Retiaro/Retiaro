@@ -4,6 +4,7 @@
 // Authors:
 //  Lluis Sanchez Gual (lluis@novell.com)
 //  Marek Habersack <mhabersack@novell.com>
+//  Piery Garot <piery@garot.net>
 //
 // Permission is hereby granted, free of charge, to any person obtaining
 // a copy of this software and associated documentation files (the
@@ -27,265 +28,337 @@
 // Copyright (C) 2005-2009 Novell, Inc (http://www.novell.com)
 //
 
-
 using System;
-using System.Collections;
-using System.IO;
-using System.Security;
 using System.Configuration;
 using System.Configuration.Internal;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Web.Hosting;
 using System.Web.Util;
-using System.Reflection;
 
-/*
- * this class needs to be rewritten to support usage of the
- * IRemoteWebConfigurationHostServer interface.  Once that's done, we
- * need an implementation of that interface that talks (through a web
- * service?) to a remote site..
- *
- * for now, though, just implement it as we do
- * System.Configuration.InternalConfigurationHost, i.e. the local
- * case.
- */
 namespace System.Web.Configuration
 {
-	class WebConfigurationHost: IInternalConfigHost
+	class WebConfigurationHost : DelegatingConfigHost
 	{
+		internal const string MachinePath = "machine";
+		internal const string MachineWebPath = "machine/webroot";
+		internal const string SitePath = "machine/webroot/site";
+
 		WebConfigurationFileMap map;
-		const string MachinePath = ":machine:";
-		const string MachineWebPath = ":web:";
-
+		string machineConfig;
 		string appVirtualPath;
-		
-		public virtual object CreateConfigurationContext (string configPath, string locationSubPath)
-		{
-			return new WebContext (WebApplicationLevel.AtApplication /* XXX */,
-					       "" /* site XXX */,
-					       "" /* application path XXX */,
-					       configPath,
-					       locationSubPath);
-		}
-		
-		public virtual object CreateDeprecatedConfigContext (string configPath)
-		{
-			return new HttpConfigurationContext(configPath);
-		}
-		
-		public virtual string DecryptSection (string encryptedXml, ProtectedConfigurationProvider protectionProvider, ProtectedConfigurationSection protectedSection)
-		{
-			if (protectedSection == null)
-				throw new ArgumentNullException ("protectedSection");
+		bool designTime;
 
-			return protectedSection.EncryptSection (encryptedXml, protectionProvider);
-		}
-		
-		public virtual void DeleteStream (string streamName)
-		{
-			File.Delete (streamName);
-		}
-		
-		public virtual string EncryptSection (string clearXml, ProtectedConfigurationProvider protectionProvider, ProtectedConfigurationSection protectedSection)
-		{
-			if (protectedSection == null)
-				throw new ArgumentNullException ("protectedSection");
+		internal static event Action<string, bool> SaveEvent;
 
-			return protectedSection.EncryptSection (clearXml, protectionProvider);
-		}
-		
-		public virtual string GetConfigPathFromLocationSubPath (string configPath, string locationSubPath)
+		public WebConfigurationHost ()
 		{
-			if (!String.IsNullOrEmpty (locationSubPath) && !String.IsNullOrEmpty (configPath)) {
-				string relConfigPath = configPath.Length == 1 ? null : configPath.Substring (1) + "/";
-				if (relConfigPath != null && locationSubPath.StartsWith (relConfigPath, StringComparison.Ordinal))
-					locationSubPath = locationSubPath.Substring (relConfigPath.Length);
-			}
-			
-			string ret = configPath + "/" + locationSubPath;
-			if (!String.IsNullOrEmpty (ret) && ret [0] == '/')
-				return ret.Substring (1);
-			
-			return ret;
+			Host = (IInternalConfigHost) Activator.CreateInstance (
+				typeof (ConfigurationManager).Assembly.GetType ("System.Configuration.Internal.InternalConfigHost", true), true);
 		}
-		
-		public virtual Type GetConfigType (string typeName, bool throwOnError)
-		{
-		        Type type = HttpApplication.LoadType (typeName);
-			if (type == null && throwOnError)
-				throw new ConfigurationErrorsException ("Type not found: '" + typeName + "'");
-			return type;
-		}
-		
-		public virtual string GetConfigTypeName (Type t)
-		{
-			return t.AssemblyQualifiedName;
-		}
-		
-		public virtual void GetRestrictedPermissions (IInternalConfigRecord configRecord, out PermissionSet permissionSet,
-							      out bool isHostReady)
-		{
-			throw new NotImplementedException ();
-		}
-		
-		public virtual string GetStreamName (string configPath)
-		{
-			if (configPath == MachinePath) {
-				if (map == null)
-					return System.Runtime.InteropServices.RuntimeEnvironment.SystemConfigurationFile;
-				else
-					return map.MachineConfigFilename;
-			} else if (configPath == MachineWebPath) {
-				string mdir;
 
-				if (map == null)
-					mdir = Path.GetDirectoryName (System.Runtime.InteropServices.RuntimeEnvironment.SystemConfigurationFile);
-				else
-					mdir = Path.GetDirectoryName (map.MachineConfigFilename);
+		internal static string GetConfigPath (string virtualPath)
+		{
+			if (String.IsNullOrEmpty (virtualPath))
+				return SitePath;
 
-				return GetWebConfigFileName (mdir);
-			}
-			
-			string dir = MapPath (configPath);
-			return GetWebConfigFileName (dir);
-		}
-		
-		public virtual string GetStreamNameForConfigSource (string streamName, string configSource)
-		{
-			throw new NotImplementedException ();
-		}
-		
-		public virtual object GetStreamVersion (string streamName)
-		{
-			throw new NotImplementedException ();
-		}
-		
-		public virtual IDisposable Impersonate ()
-		{
-			throw new NotImplementedException ();
-		}
-		
-		public virtual void Init (IInternalConfigRoot root, params object[] hostInitParams)
-		{
-		}
-		
-		public virtual void InitForConfiguration (ref string locationSubPath, out string configPath,
-							  out string locationConfigPath, IInternalConfigRoot root,
-							  params object[] hostInitConfigurationParams)
-		{
-			string fullPath = (string) hostInitConfigurationParams [1];
-			map = (WebConfigurationFileMap) hostInitConfigurationParams [0];
-			bool inAnotherApp = false;
+			if (virtualPath.StartsWith (System.Web.Compilation.BuildManager.FAKE_VIRTUAL_PATH_PREFIX, StringComparison.Ordinal))
+				virtualPath = HttpRuntime.AppDomainAppVirtualPath;
 
-			if ((hostInitConfigurationParams.Length > 7)
-				&& (hostInitConfigurationParams[7] is bool))
-				inAnotherApp = (bool) hostInitConfigurationParams[7];
+			string path = virtualPath;
+			if (path [0] == '~')
+				path = path.Length > 2 ? UrlUtils.Combine (HttpRuntime.AppDomainAppVirtualPath, path.Substring (2)) : TrimVirtualPath (HttpRuntime.AppDomainAppVirtualPath);
+			path = UrlUtils.Canonic ("/" + path).Trim ('/');
+			return path.Length == 0 ? SitePath : SitePath + "/" + path;
+		}
 
-			if (inAnotherApp)
-				appVirtualPath = fullPath;
-			else
-				appVirtualPath = HttpRuntime.AppDomainAppVirtualPath;
-			
-			if (locationSubPath == MachineWebPath) {
-				locationSubPath = MachinePath;
-				configPath = MachineWebPath;
-				locationConfigPath = null;
-			} else if (locationSubPath == MachinePath) {
-				locationSubPath = null;
+		internal static string GetConfigPathInApplication (string virtualPath)
+		{
+			string configPath = GetConfigPath (virtualPath);
+			string application = TrimVirtualPath (HttpRuntime.AppDomainAppVirtualPath);
+			return IsAtOrUnder (GetVirtualPath (configPath), application) ? configPath : GetConfigPath (application);
+		}
+
+		static string GetVirtualPath (string configPath)
+		{
+			if (configPath == null || !configPath.StartsWith (SitePath, StringComparison.OrdinalIgnoreCase))
+				return null;
+			return configPath.Length == SitePath.Length ? "/" : configPath.Substring (SitePath.Length);
+		}
+
+		static string TrimVirtualPath (string virtualPath)
+		{
+			virtualPath = virtualPath == null ? String.Empty : virtualPath.TrimEnd ('/');
+			return virtualPath.Length == 0 ? "/" : virtualPath;
+		}
+
+		static bool IsAtOrUnder (string path, string root)
+		{
+			if (!path.StartsWith (root, StringComparison.OrdinalIgnoreCase))
+				return false;
+			return path.Length == root.Length || root [root.Length - 1] == '/' || path [root.Length] == '/';
+		}
+
+		public override void Init (IInternalConfigRoot configRoot, params object [] hostInitParams)
+		{
+			Host.Init (configRoot, hostInitParams);
+			appVirtualPath = TrimVirtualPath (HttpRuntime.AppDomainAppVirtualPath);
+		}
+
+		public override void InitForConfiguration (ref string locationSubPath, out string configPath, out string locationConfigPath,
+							   IInternalConfigRoot configRoot, params object [] hostInitConfigurationParams)
+		{
+			string ignoredPath, ignoredLocation;
+			Host.InitForConfiguration (ref locationSubPath, out ignoredPath, out ignoredLocation, configRoot, hostInitConfigurationParams);
+
+			designTime = true;
+			var fileMap = (ConfigurationFileMap) hostInitConfigurationParams [0];
+			map = fileMap as WebConfigurationFileMap;
+			if (fileMap != null)
+				machineConfig = fileMap.MachineConfigFilename;
+
+			string path = hostInitConfigurationParams.Length > 1 ? (string) hostInitConfigurationParams [1] : null;
+			if (locationSubPath == null && hostInitConfigurationParams.Length > 3)
+				locationSubPath = (string) hostInitConfigurationParams [3];
+			bool inAnotherApp = hostInitConfigurationParams.Length > 7 && (bool) hostInitConfigurationParams [7];
+
+			if (hostInitConfigurationParams.Length == 1)
 				configPath = MachinePath;
-				locationConfigPath = null;
-			} else {
-				int i;
-				if (locationSubPath == null) {
-					configPath = fullPath;
-					if (configPath.Length > 1)
-						configPath = VirtualPathUtility.RemoveTrailingSlash (configPath);
-				} else
-					configPath = locationSubPath;
-				
-				if (configPath == HttpRuntime.AppDomainAppVirtualPath || configPath == "/")
-					i = -1;
-				else
-					i = configPath.LastIndexOf ("/");
+			else if (path == null)
+				configPath = MachineWebPath;
+			else
+				configPath = GetConfigPath (map != null ? NormalizeVirtualPath (path) : path);
 
-				if (i != -1) {
-					locationConfigPath = configPath.Substring (i+1);
-					
-					if (i == 0)
-						locationSubPath = "/";
-					else
-						locationSubPath = fullPath.Substring (0, i);
-				} else {
-					locationSubPath = MachineWebPath;
-					locationConfigPath = null;
-				}
+			if (path == null)
+				appVirtualPath = TrimVirtualPath (HttpRuntime.AppDomainAppVirtualPath);
+			else if (inAnotherApp)
+				appVirtualPath = GetVirtualPath (configPath);
+			else if (map != null) {
+				string virtualPath = GetVirtualPath (configPath);
+				if (FindMapping (virtualPath, false) == null)
+					throw new ArgumentOutOfRangeException ("site");
+				appVirtualPath = GetMappedApplication (virtualPath);
+			} else {
+				appVirtualPath = TrimVirtualPath (HttpRuntime.AppDomainAppVirtualPath);
+				if (IsAboveApplication (configPath))
+					throw new ArgumentOutOfRangeException ("site");
+			}
+
+			if (String.IsNullOrEmpty (locationSubPath)) {
+				locationSubPath = null;
+				locationConfigPath = null;
+			} else
+				locationConfigPath = GetConfigPathFromLocationSubPath (configPath, locationSubPath);
+		}
+
+		public override object CreateConfigurationContext (string configPath, string locationSubPath)
+		{
+			string path = GetVirtualPath (configPath);
+			WebApplicationLevel level = WebApplicationLevel.AboveApplication;
+			if (path != null && IsAtOrUnder (path, appVirtualPath))
+				level = path.Length == appVirtualPath.Length ? WebApplicationLevel.AtApplication : WebApplicationLevel.BelowApplication;
+			return new WebContext (level, path == null ? null : String.Empty, path == null ? null : appVirtualPath, path, locationSubPath, GetConfigPath (appVirtualPath));
+		}
+
+		public override object CreateDeprecatedConfigContext (string configPath)
+		{
+			return new HttpConfigurationContext (GetVirtualPath (configPath));
+		}
+
+		public override Type GetConfigType (string typeName, bool throwOnError)
+		{
+			Type type = HttpApplication.LoadType (typeName);
+			return type ?? Type.GetType (typeName, throwOnError);
+		}
+
+		public override bool SupportsPath {
+			get { return true; }
+		}
+
+		public override bool SupportsLocation {
+			get { return true; }
+		}
+
+		public override bool IsLocationApplicable (string configPath)
+		{
+			return GetVirtualPath (configPath) != null;
+		}
+
+		public override bool IsAboveApplication (string configPath)
+		{
+			string path = GetVirtualPath (configPath);
+			return path == null || (path.Length < appVirtualPath.Length && IsAtOrUnder (appVirtualPath, path));
+		}
+
+		public override bool IsTrustedConfigPath (string configPath)
+		{
+			return true;
+		}
+
+		public override string GetConfigPathFromLocationSubPath (string configPath, string locationSubPath)
+		{
+			if (GetVirtualPath (configPath) == null)
+				configPath = SitePath;
+			locationSubPath = locationSubPath.Trim ('/');
+			return locationSubPath.Length == 0 || locationSubPath == "." ? configPath : configPath + "/" + locationSubPath;
+		}
+
+		public override bool IsConfigRecordRequired (string configPath)
+		{
+			string path = GetVirtualPath (configPath);
+			if (path == null || IsAboveApplication (configPath) || path.Length == appVirtualPath.Length)
+				return true;
+			string file = GetStreamName (configPath);
+			return file != null && (designTime ? Directory.Exists (Path.GetDirectoryName (file)) : File.Exists (file));
+		}
+
+		public override bool IsDefinitionAllowed (string configPath, ConfigurationAllowDefinition allowDefinition,
+							  ConfigurationAllowExeDefinition allowExeDefinition)
+		{
+			switch (allowDefinition) {
+			case ConfigurationAllowDefinition.MachineOnly:
+				return configPath.Length <= MachinePath.Length;
+			case ConfigurationAllowDefinition.MachineToWebRoot:
+				return GetVirtualPath (configPath) == null;
+			case ConfigurationAllowDefinition.MachineToApplication:
+				string path = GetVirtualPath (configPath);
+				return path == null || path.Length == appVirtualPath.Length || IsAboveApplication (configPath);
+			default:
+				return true;
 			}
 		}
-		
-		public string MapPath (string virtualPath)
+
+		public override void VerifyDefinitionAllowed (string configPath, ConfigurationAllowDefinition allowDefinition,
+							      ConfigurationAllowExeDefinition allowExeDefinition, IConfigErrorInfo errorInfo)
 		{
-			if (!String.IsNullOrEmpty (virtualPath)) {
-				if (virtualPath.StartsWith (System.Web.Compilation.BuildManager.FAKE_VIRTUAL_PATH_PREFIX, StringComparison.Ordinal))
-					return HttpRuntime.AppDomainAppPath;
+			if (IsDefinitionAllowed (configPath, allowDefinition, allowExeDefinition))
+				return;
+
+			string message;
+			switch (allowDefinition) {
+			case ConfigurationAllowDefinition.MachineOnly:
+				message = SR.Config_allow_definition_error_machine;
+				break;
+			case ConfigurationAllowDefinition.MachineToWebRoot:
+				message = SR.Config_allow_definition_error_webroot;
+				break;
+			default:
+				message = SR.Config_allow_definition_error_application;
+				break;
 			}
-			
+			throw new ConfigurationErrorsException (SR.GetString (message), errorInfo.Filename, errorInfo.LineNumber);
+		}
+
+		public override string GetStreamName (string configPath)
+		{
+			string path = GetVirtualPath (configPath);
+			if (path == null) {
+				string machine = machineConfig ?? RuntimeEnvironment.SystemConfigurationFile;
+				if (String.Equals (configPath, MachinePath, StringComparison.OrdinalIgnoreCase))
+					return machine;
+				return ApplicationHost.FindWebConfig (Path.GetDirectoryName (machine));
+			}
+
+			if (IsAboveApplication (configPath))
+				return null;
+
+			string dir = MapPath (path);
+			if (dir == null)
+				return null;
+			return (map != null ? ApplicationHost.FindWebConfig (dir) : GetWebConfigFileName (dir)) ?? Path.Combine (dir, "web.config");
+		}
+
+		public override Stream OpenStreamForWrite (string streamName, string templateStreamName, ref object writeContext)
+		{
+			OnSave (streamName, true);
+			try {
+				return Host.OpenStreamForWrite (streamName, templateStreamName, ref writeContext);
+			} catch {
+				OnSave (streamName, false);
+				throw;
+			}
+		}
+
+		public override void WriteCompleted (string streamName, bool success, object writeContext)
+		{
+			try {
+				Host.WriteCompleted (streamName, success, writeContext);
+			} finally {
+				OnSave (streamName, false);
+			}
+		}
+
+		static void OnSave (string streamName, bool start)
+		{
+			Action<string, bool> handler = SaveEvent;
+			if (handler != null)
+				handler (streamName, start);
+		}
+
+		string MapPath (string virtualPath)
+		{
 			if (map != null)
 				return MapPathFromMapper (virtualPath);
-			else if (HttpContext.Current != null && HttpContext.Current.Request != null)
-				return HttpContext.Current.Request.MapPath (virtualPath);
-			else if (HttpRuntime.AppDomainAppVirtualPath != null &&
-				 virtualPath.StartsWith (HttpRuntime.AppDomainAppVirtualPath)) {
-				if (virtualPath == HttpRuntime.AppDomainAppVirtualPath)
-					return HttpRuntime.AppDomainAppPath;
-				return UrlUtils.Combine (HttpRuntime.AppDomainAppPath,
-							 virtualPath.Substring (HttpRuntime.AppDomainAppVirtualPath.Length));
-			}
-			
-			return virtualPath;
+
+			string root = HttpRuntime.AppDomainAppVirtualPath;
+			if (root != null)
+				root = TrimVirtualPath (root);
+			if (root != null && virtualPath.Length == root.Length && IsAtOrUnder (virtualPath, root))
+				return HttpRuntime.AppDomainAppPath;
+
+			HttpContext context = HttpContext.Current;
+			if (context != null && context.Request != null)
+				return context.Request.MapPath (virtualPath);
+
+			if (root != null && IsAtOrUnder (virtualPath, root))
+				return Path.Combine (HttpRuntime.AppDomainAppPath, virtualPath.Substring (root.Length).TrimStart ('/').Replace ('/', Path.DirectorySeparatorChar));
+
+			return root == null ? virtualPath : null;
 		}
-		
-		public string NormalizeVirtualPath (string virtualPath)
+
+		string NormalizeVirtualPath (string virtualPath)
 		{
-			if (virtualPath == null || virtualPath.Length == 0)
+			if (String.IsNullOrEmpty (virtualPath))
 				virtualPath = ".";
 			else
 				virtualPath = virtualPath.Trim ();
 
 			if (virtualPath [0] == '~' && virtualPath.Length > 2 && virtualPath [1] == '/')
 				virtualPath = virtualPath.Substring (1);
-				
-			if (System.IO.Path.DirectorySeparatorChar != '/')
-				virtualPath = virtualPath.Replace (System.IO.Path.DirectorySeparatorChar, '/');
 
-			if (UrlUtils.IsRooted (virtualPath)) {
-				virtualPath = UrlUtils.Canonic (virtualPath);
-			} else {
-				if (map.VirtualDirectories.Count > 0) {
-					string root = map.VirtualDirectories [0].VirtualDirectory;
-					virtualPath = UrlUtils.Combine (root, virtualPath);
-					virtualPath = UrlUtils.Canonic (virtualPath);
-				}
-			}
-			return virtualPath;
+			if (Path.DirectorySeparatorChar != '/')
+				virtualPath = virtualPath.Replace (Path.DirectorySeparatorChar, '/');
+
+			if (!UrlUtils.IsRooted (virtualPath) && map.VirtualDirectories.Count > 0)
+				virtualPath = UrlUtils.Combine (map.VirtualDirectories [0].VirtualDirectory, virtualPath);
+			return UrlUtils.Canonic (virtualPath);
 		}
 
-		public string MapPathFromMapper (string virtualPath)
+		VirtualDirectoryMapping FindMapping (string virtualPath, bool applicationOnly)
 		{
-			string path = NormalizeVirtualPath (virtualPath);
-			
-			for (int j = 0; j < map.VirtualDirectories.Count; j++) {
-				VirtualDirectoryMapping mapping = map.VirtualDirectories.Get(j);
-				if (path.StartsWith (mapping.VirtualDirectory)) {
-					int i = mapping.VirtualDirectory.Length;
-					if (path.Length == i) {
-						return mapping.PhysicalDirectory;
-					}
-					else if (path [i] == '/') {
-						string pathPart = path.Substring (i + 1).Replace ('/', Path.DirectorySeparatorChar);
-						return Path.Combine (mapping.PhysicalDirectory, pathPart);
-					}
-				}
+			VirtualDirectoryMapping best = null;
+			for (int i = 0; i < map.VirtualDirectories.Count; i++) {
+				VirtualDirectoryMapping mapping = map.VirtualDirectories.Get (i);
+				if ((mapping.IsAppRoot || !applicationOnly) && IsAtOrUnder (virtualPath, mapping.VirtualDirectory) &&
+				    (best == null || mapping.VirtualDirectory.Length > best.VirtualDirectory.Length))
+					best = mapping;
 			}
-			throw new HttpException ("Invalid virtual directory: " + virtualPath);
+			return best;
+		}
+
+		string GetMappedApplication (string virtualPath)
+		{
+			VirtualDirectoryMapping mapping = FindMapping (virtualPath, true);
+			return mapping == null ? "/" : mapping.VirtualDirectory;
+		}
+
+		string MapPathFromMapper (string virtualPath)
+		{
+			VirtualDirectoryMapping best = FindMapping (virtualPath, false);
+			if (best == null)
+				return null;
+			return Path.Combine (best.PhysicalDirectory, virtualPath.Substring (best.VirtualDirectory.Length).TrimStart ('/').Replace ('/', Path.DirectorySeparatorChar));
 		}
 
 		internal static string GetWebConfigFileName (string dir)
@@ -295,203 +368,15 @@ namespace System.Web.Configuration
 
 			if (hosted)
 				return ApplicationHost.FindWebConfig (dir);
-			else {
-				Assembly asm = Assembly.GetEntryAssembly () ?? Assembly.GetCallingAssembly ();
-				string name = Path.GetFileName (asm.Location);
-				string[] fileNames = new string[] {name + ".config", name + ".Config"};
-				string appDir = domain.BaseDirectory;
-				string file;
 
-				foreach (string fn in fileNames) {
-					file = Path.Combine (appDir, fn);
-					if (File.Exists (file))
-						return file;
-				}
+			Assembly asm = Assembly.GetEntryAssembly () ?? Assembly.GetCallingAssembly ();
+			string name = Path.GetFileName (asm.Location);
+			foreach (string extension in new string [] { ".config", ".Config" }) {
+				string file = Path.Combine (domain.BaseDirectory, name + extension);
+				if (File.Exists (file))
+					return file;
 			}
 			return null;
 		}
-		public virtual bool IsAboveApplication (string configPath)
-		{
-			return !configPath.Contains (HttpRuntime.AppDomainAppPath);
-		}
-		
-		public virtual bool IsConfigRecordRequired (string configPath)
-		{
-			throw new NotImplementedException ();
-		}
-		
-		public virtual bool IsDefinitionAllowed (string configPath, ConfigurationAllowDefinition allowDefinition,
-							 ConfigurationAllowExeDefinition allowExeDefinition)
-		{
-			switch (allowDefinition) {
-				case ConfigurationAllowDefinition.MachineOnly:
-					return configPath == MachinePath || configPath == MachineWebPath;
-				case ConfigurationAllowDefinition.MachineToWebRoot:
-				case ConfigurationAllowDefinition.MachineToApplication:
-					if (String.IsNullOrEmpty (configPath))
-						return true;
-					string normalized;
-
-					if (VirtualPathUtility.IsRooted (configPath))
-						normalized = VirtualPathUtility.Normalize (configPath);
-					else
-						normalized = configPath;
-					
-					if ((String.Compare (normalized, MachinePath, StringComparison.Ordinal) == 0) ||
-						(String.Compare (normalized, MachineWebPath, StringComparison.Ordinal) == 0))
-							return true;
-				
-					if ((String.Compare (normalized, appVirtualPath) != 0))
-						return IsApplication (normalized);
-				
-					return true;
-				default:
-					return true;
-			}
-		}
-		
-		[MonoTODO("Should return false in case strPath points to the root of an application.")]
-		internal bool IsApplication(string strPath)
-		{
-			return true;
-		}
-		
-		public virtual bool IsFile (string streamName)
-		{
-			throw new NotImplementedException ();
-		}
-		
-		public virtual bool IsLocationApplicable (string configPath)
-		{
-			throw new NotImplementedException ();
-		}
-		
-		public virtual Stream OpenStreamForRead (string streamName)
-		{
-			if (!File.Exists (streamName)) {
-				return null;
-			}
-				
-			return new FileStream (streamName, FileMode.Open, FileAccess.Read);
-		}
-
-		[MonoTODO ("Not implemented")]
-		public virtual Stream OpenStreamForRead (string streamName, bool assertPermissions)
-		{
-			throw new NotImplementedException ();
-		}
-
-		public virtual Stream OpenStreamForWrite (string streamName, string templateStreamName, ref object writeContext)
-		{
-			if (!IsAboveApplication (streamName))
-				WebConfigurationManager.SuppressAppReload (true);
-
-			return new FileStream (streamName, FileMode.Create, FileAccess.Write);
-		}
-
-		[MonoTODO ("Not implemented")]
-		public virtual Stream OpenStreamForWrite (string streamName, string templateStreamName, ref object writeContext,
-							  bool assertPermissions)
-		{
-			throw new NotImplementedException ();
-		}
-		
-		public virtual bool PrefetchAll (string configPath, string streamName)
-		{
-			throw new NotImplementedException ();
-		}
-		
-		public virtual bool PrefetchSection (string sectionGroupName, string sectionName)
-		{
-			throw new NotImplementedException ();
-		}
-
-		[MonoTODO ("Not implemented")]
-		public virtual void RequireCompleteInit (IInternalConfigRecord configRecord)
-		{
-			throw new NotImplementedException ();
-		}
-
-		public virtual object StartMonitoringStreamForChanges (string streamName, StreamChangeCallback callback)
-		{			
-			throw new NotImplementedException ();
-		}
-		
-		public virtual void StopMonitoringStreamForChanges (string streamName, StreamChangeCallback callback)
-		{
-			throw new NotImplementedException ();
-		}
-		
-		public virtual void VerifyDefinitionAllowed (string configPath, ConfigurationAllowDefinition allowDefinition,
-							     ConfigurationAllowExeDefinition allowExeDefinition,
-							     IConfigErrorInfo errorInfo)
-		{
-			if (!IsDefinitionAllowed (configPath, allowDefinition, allowExeDefinition))
-				throw new ConfigurationErrorsException ("The section can't be defined in this file (the allowed definition context is '" + allowDefinition + "').", errorInfo.Filename, errorInfo.LineNumber);
-		}
-		
-		public virtual void WriteCompleted (string streamName, bool success, object writeContext)
-		{
-			WriteCompleted (streamName, success, writeContext, false);
-		}		
-
-		public virtual void WriteCompleted (string streamName, bool success, object writeContext, bool assertPermissions)
-		{
-			// There are probably other things to be done here, but for the moment we
-			// just mark the completed write as one that should not cause application
-			// reload. Note that it might already be too late for suppression, since the
-			// FileSystemWatcher monitor might have already delivered the
-			// notification. If the stream has been open using OpenStreamForWrite then
-			// we're safe, though.
-
-			if (!IsAboveApplication (streamName))
-				WebConfigurationManager.SuppressAppReload (true);
-		}
-
-		public virtual bool SupportsChangeNotifications {
-			get { return false; }
-		}
-		
-		public virtual bool SupportsLocation {
-			get { return false; }
-		}
-		
-		public virtual bool SupportsPath {
-			get { return false; }
-		}
-		
-		public virtual bool SupportsRefresh {
-			get { return false; }
-		}
-
-		[MonoTODO("Always returns false")]
-		public virtual bool IsRemote {
-			get { return false; }
-		}
-
-		[MonoTODO ("Not implemented")]
-		public virtual bool IsFullTrustSectionWithoutAptcaAllowed (IInternalConfigRecord configRecord)
-		{
-			throw new NotImplementedException ();
-		}
-
-		[MonoTODO ("Not implemented")]
-		public virtual bool IsInitDelayed (IInternalConfigRecord configRecord)
-		{
-			throw new NotImplementedException ();
-		}
-
-		[MonoTODO ("Not implemented")]
-		public virtual bool IsSecondaryRoot (string configPath)
-		{
-			throw new NotImplementedException ();
-		}
-
-		[MonoTODO ("Not implemented")]
-		public virtual bool IsTrustedConfigPath (string configPath)
-		{
-			throw new NotImplementedException ();
-		}
 	}
 }
-

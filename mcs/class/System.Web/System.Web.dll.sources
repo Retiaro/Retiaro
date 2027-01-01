@@ -202,7 +202,6 @@ System.Web.Configuration_2.0/IdentitySection.cs
 ../referencesource/System.Web/Configuration/IConfigMapPathFactory.cs
 ../referencesource/System.Web/Configuration/IRemoteWebConfigurationHostServer.cs
 System.Web.Configuration_2.0/LowerCaseStringConverter.cs
-System.Web.Configuration_2.0/LruCache.cs
 System.Web.Configuration_2.0/MachineKeyRegistryStorage.cs
 System.Web.Configuration_2.0/MachineKeySection.cs
 ../referencesource/System.Web/Configuration/MachineKeyValidation.cs

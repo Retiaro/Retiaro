@@ -19,6 +19,7 @@ namespace System.Configuration {
     using System.Text;
     using System.Globalization;
     using Microsoft.Win32;
+    using Diagnostics.CodeAnalysis;
 
     class ClientConfigPaths {
         internal const string       UserConfigFilename = "user.config";
@@ -60,8 +61,6 @@ namespace System.Configuration {
         string  _productName;
         string  _productVersion;
 
-		[DllImport("kernel32", EntryPoint="GetModuleFileNameW", CharSet=CharSet.Unicode)]
-		private extern static int GetModuleFileName(HandleRef hModule, [Out] StringBuilder lpFilename, int nSize);
         
         [FileIOPermission(SecurityAction.Assert, AllFiles=FileIOPermissionAccess.PathDiscovery | FileIOPermissionAccess.Read)]
         [SecurityPermission(SecurityAction.Assert, UnmanagedCode=true)]
@@ -91,13 +90,13 @@ namespace System.Configuration {
 
                     // If it is a local file URI, convert it to its filename, without invoking Uri class.
                     // example: "file:///C:/WINNT/Microsoft.NET/Framework/v2.0.x86fre/csc.exe"
-                    if (applicationUri.ToLowerInvariant().StartsWith(FILE_URI_LOCAL)) {
+                    if (StringUtil.StartsWithIgnoreCase(applicationUri, FILE_URI_LOCAL)) {
                         isFile = true;
                         applicationUri = applicationUri.Substring(FILE_URI_LOCAL.Length);
                     }
                     // If it is a UNC file URI, convert it to its filename, without invoking Uri class.
                     // example: "file://server/share/csc.exe"
-                    else if (applicationUri.ToLowerInvariant().StartsWith(FILE_URI_UNC)) {
+                    else if (StringUtil.StartsWithIgnoreCase(applicationUri, FILE_URI_UNC)) {
                         isFile = true;
                         applicationUri = applicationUri.Substring(FILE_URI.Length);
                     }
@@ -116,7 +115,7 @@ namespace System.Configuration {
                     int length = 0;
                     // Iterating by allocating chunk of memory each time we find the length is not sufficient.
                     // Performance should not be an issue for current MAX_PATH length due to this change.
-                    while (((length = GetModuleFileName(new HandleRef(null, IntPtr.Zero), sb, sb.Capacity)) == sb.Capacity) 
+                    while (((length = UnsafeNativeMethods.GetModuleFileName(new HandleRef(null, IntPtr.Zero), sb, sb.Capacity)) == sb.Capacity) 
                             && Marshal.GetLastWin32Error() == ERROR_INSUFFICIENT_BUFFER 
                             && sb.Capacity < MAX_UNICODESTRING_LEN) {
                         noOfTimes += 2; // increasing buffer size by 520 in each iteration - perf.
@@ -130,8 +129,8 @@ namespace System.Configuration {
             }
             else {
                 applicationUri = Path.GetFullPath(exePath);
-                if (!System.IO.File.Exists(applicationUri))
-                    throw new ArgumentException("exePath");
+                if (!FileUtil.FileExists(applicationUri, false))
+                    throw ExceptionUtil.ParameterInvalid("exePath");
 
                 applicationFilename = applicationUri;
             }
@@ -155,7 +154,7 @@ namespace System.Configuration {
                 return;
             }
 
-            bool isHttp = _applicationConfigUri.ToLowerInvariant().StartsWith(HTTP_URI);
+            bool isHttp = StringUtil.StartsWithIgnoreCase(_applicationConfigUri, HTTP_URI);
 
             SetNamesAndVersion(applicationFilename, exeAssembly, isHttp);
 
@@ -411,6 +410,8 @@ namespace System.Configuration {
             return o;
         }
 
+        [SuppressMessage("Microsoft.Security.Cryptography", "CA5354:SHA1CannotBeUsed",
+            Justification = "Input for the SHA1 hash computation is safe, it is a Strong Name, a Url or an Exe Path, and comes from Assembly.GetEntryAssembly(); or from AppDomain.CurrentDomain.Evidence. This hash is used to persist application settings between application runs, if we change algorithm, applications that rely on this feature will loose user settings.")]
         private static String GetHash(Stream s) {
             byte[] hash;
 
@@ -650,16 +651,6 @@ namespace System.Configuration {
                 if (limitSize) {
                     validated = (validated.Length > MAX_LENGTH_TO_USE) ? validated.Substring(0, MAX_LENGTH_TO_USE) : validated;
                 }
-
-		/*
-		 * For Mono compatibility:
-		 * Mono creates/accesses the generated user configuration file paths
-		 * through a different set of API calls than referencesource does.
-		 * As a result of this, the trailing period in directory names is
-		 * not truncated, which results in an inability to access the user
-		 * configuration file. We'll add a workaround for this here.
-		 */
-		validated = validated.TrimEnd('.');
             }
 
             return validated;

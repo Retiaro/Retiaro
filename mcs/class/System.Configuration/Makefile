@@ -6,7 +6,7 @@ include ../../build/rules.make
 LIBRARY = System.Configuration.dll
 
 LOCAL_MCS_FLAGS = 
-LIB_REFS = System.Security System System.Xml
+LIB_REFS = System.Security System System.Core System.Xml
 KEYFILE = ../msfinal.pub
 LIB_MCS_FLAGS = -nowarn:618
 TEST_MCS_FLAGS =

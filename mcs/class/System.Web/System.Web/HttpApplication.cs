@@ -163,7 +163,6 @@ namespace System.Web
 		static string binDirectory;
 		
 		static volatile Exception initialization_exception;
-		bool removeConfigurationFromCache;
 		bool fullInitComplete = false;
 		
 		static DynamicModuleManager dynamicModuleManeger = new DynamicModuleManager ();
@@ -919,13 +918,6 @@ namespace System.Web
 				}
 			}
 			stop_processing = true;
-
-			// we want to remove configuration from the cache in case of 
-			// invalid resource not exists to prevent DOS attack.
-			HttpException httpEx = e as HttpException;
-			if (httpEx != null && httpEx.GetHttpCode () == 404) {
-				removeConfigurationFromCache = true;
-			}
 		}
 		
 		//
@@ -1484,11 +1476,6 @@ namespace System.Web
 
 		void PostDone ()
 		{
-			if (removeConfigurationFromCache) {
-				WebConfigurationManager.RemoveConfigurationFromCache (context);
-				removeConfigurationFromCache = false;
-			}
-
 			Thread th = Thread.CurrentThread;
 			if (Thread.CurrentPrincipal != prev_user)
 				Thread.CurrentPrincipal = prev_user;
@@ -1563,7 +1550,7 @@ namespace System.Web
 				return ret;
 
 			bool allowCache;
-			HttpHandlersSection httpHandlersSection = WebConfigurationManager.GetSection ("system.web/httpHandlers", req.Path, req.Context) as HttpHandlersSection;
+			HttpHandlersSection httpHandlersSection = WebConfigurationManager.GetSection ("system.web/httpHandlers", req.Path) as HttpHandlersSection;
 			ret = httpHandlersSection.LocateHandler (verb, url, out allowCache);
 
 			IHttpHandler handler = ret as IHttpHandler;

@@ -57,7 +57,7 @@ namespace System.Configuration
 									"value");
 
 			if (file != null && file.Value != String.Empty) {
-				string fileName = ((IConfigXmlNode) section).Filename;
+				string fileName = ConfigurationException.GetXmlNodeFilename (section);
 				fileName = Path.GetFullPath (fileName);
 				string fullPath = Path.Combine (Path.GetDirectoryName (fileName), file.Value);
 				if (!File.Exists (fullPath))

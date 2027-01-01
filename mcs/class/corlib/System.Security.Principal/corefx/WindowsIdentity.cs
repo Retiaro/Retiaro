@@ -590,6 +590,9 @@ namespace System.Security.Principal
 		[SecurityPermission (SecurityAction.Demand, ControlPrincipal=true)]
 		public static WindowsImpersonationContext Impersonate (IntPtr userToken)
 		{
+			if (userToken == IntPtr.Zero)
+				return new WindowsImpersonationContext ();
+
 			return new WindowsImpersonationContext (userToken);
 		}
 

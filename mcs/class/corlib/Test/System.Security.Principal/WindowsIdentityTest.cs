@@ -12,6 +12,7 @@ using NUnit.Framework;
 using System;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Formatters.Binary;
 using System.Security.Principal;
@@ -228,6 +229,58 @@ namespace MonoTests.System.Security.Principal {
 			Assert.AreEqual (wi.IsSystem, back.IsSystem, "IsSystem");
 			Assert.AreEqual (wi.Name, back.Name, "Name");
 			// note: token may be different (no compare)
+		}
+
+		[Test]
+		public void ImpersonateProcess ()
+		{
+			string name = WindowsIdentity.GetCurrent ().Name;
+			using (WindowsIdentity.Impersonate (IntPtr.Zero))
+				Assert.AreEqual (name, WindowsIdentity.GetCurrent ().Name, "#1");
+			Assert.AreEqual (name, WindowsIdentity.GetCurrent ().Name, "#2");
+		}
+
+		[DllImport ("advapi32.dll", SetLastError = true)]
+		static extern bool OpenThreadToken (IntPtr thread, int access, bool openAsSelf, out IntPtr token);
+
+		[DllImport ("advapi32.dll", SetLastError = true)]
+		static extern bool ImpersonateSelf (int level);
+
+		[DllImport ("advapi32.dll", SetLastError = true)]
+		static extern bool RevertToSelf ();
+
+		[DllImport ("kernel32.dll")]
+		static extern IntPtr GetCurrentThread ();
+
+		[DllImport ("kernel32.dll")]
+		static extern bool CloseHandle (IntPtr handle);
+
+		static bool ThreadHasToken ()
+		{
+			IntPtr token;
+			if (!OpenThreadToken (GetCurrentThread (), 8, true, out token))
+				return false;
+			CloseHandle (token);
+			return true;
+		}
+
+		[Test]
+		public void ImpersonateProcessFromImpersonatingThread ()
+		{
+			if (IsPosix)
+				Assert.Ignore ("Running on Unix.");
+
+			Assert.IsTrue (ImpersonateSelf (2), "#1");
+			try {
+				Assert.IsTrue (ThreadHasToken (), "#2");
+				WindowsImpersonationContext context = WindowsIdentity.Impersonate (IntPtr.Zero);
+				Assert.IsFalse (ThreadHasToken (), "#3");
+				context.Undo ();
+				Assert.IsTrue (ThreadHasToken (), "#4");
+			} finally {
+				RevertToSelf ();
+			}
+			Assert.IsFalse (ThreadHasToken (), "#5");
 		}
 	}
 }

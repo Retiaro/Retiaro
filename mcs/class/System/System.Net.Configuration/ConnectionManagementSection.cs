@@ -49,7 +49,7 @@ namespace System.Net.Configuration
 
 		static ConnectionManagementSection ()
 		{
-			connectionManagementProp = new ConfigurationProperty ("ConnectionManagement", typeof (ConnectionManagementElementCollection),
+			connectionManagementProp = new ConfigurationProperty ("", typeof (ConnectionManagementElementCollection),
 									      null, ConfigurationPropertyOptions.IsDefaultCollection);
 
 			properties = new ConfigurationPropertyCollection ();

@@ -244,6 +244,8 @@ namespace System.Web.Hosting {
 
 		static void SetHostingEnvironment ()
 		{
+			WebConfigurationManager.Init ();
+
 			bool shadow_copy_enabled = true;
 			HostingEnvironmentSection he = WebConfigurationManager.GetWebApplicationSection ("system.web/hostingEnvironment") as HostingEnvironmentSection;
 			if (he != null)

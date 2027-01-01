@@ -41,14 +41,16 @@ namespace System.Web.Configuration {
 		string applicationPath;
 		string path;
 		string locationSubPath;
+		string appConfigPath;
 
-		public WebContext (WebApplicationLevel pathLevel, string site, string applicationPath, string path, string locationSubPath)
+		public WebContext (WebApplicationLevel pathLevel, string site, string applicationPath, string path, string locationSubPath, string appConfigPath)
 		{
 			this.pathLevel = pathLevel;
 			this.site = site;
 			this.applicationPath = applicationPath;
 			this.path = path;
 			this.locationSubPath = locationSubPath;
+			this.appConfigPath = appConfigPath;
 		}
 
 		public WebApplicationLevel ApplicationLevel {
@@ -69,6 +71,11 @@ namespace System.Web.Configuration {
 
 		public string Site {
 			get { return site; }
+		}
+
+		public override string ToString ()
+		{
+			return appConfigPath;
 		}
 	}
 }

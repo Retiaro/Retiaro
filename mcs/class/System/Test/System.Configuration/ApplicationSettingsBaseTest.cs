@@ -761,6 +761,68 @@ namespace MonoTests.System.Configuration {
 			Assert.IsFalse (settingsSavingCalled, "#3");
 		}
 		#endregion
+
+		public class SavedByEarlierVersion : ApplicationSettingsBase
+		{
+			[UserScopedSetting]
+			[DefaultSettingValue ("none")]
+			public string Text {
+				get { return (string) this ["Text"]; }
+				set { this ["Text"] = value; }
+			}
+		}
+
+		[Test]
+		public void SaveWithUnreadableApplicationSection ()
+		{
+			string config = Path.GetTempFileName ();
+			File.WriteAllText (config, "<configuration><appSettings configProtectionProvider=\"RsaProtectedConfigurationProvider\"><EncryptedData/></appSettings></configuration>");
+			var domain = AppDomain.CreateDomain ("unreadable", null, new AppDomainSetup { ApplicationBase = AppDomain.CurrentDomain.BaseDirectory, ConfigurationFile = config });
+			try {
+				domain.DoCallBack (SaveTwice);
+			} finally {
+				AppDomain.Unload (domain);
+				File.Delete (config);
+			}
+		}
+
+		public static void SaveTwice ()
+		{
+			foreach (string text in new string [] { "first", "second" }) {
+				var settings = new SavedByEarlierVersion ();
+				settings.Text = text;
+				settings.Save ();
+				Assert.AreEqual (text, new SavedByEarlierVersion ().Text, text);
+			}
+			File.Delete (ConfigurationManager.OpenExeConfiguration (ConfigurationUserLevel.PerUserRoamingAndLocal).FilePath);
+		}
+
+		[Test]
+		[Category ("NotDotNet")]
+		public void SectionWithoutAllowExeDefinition ()
+		{
+			string name = XmlConvert.EncodeLocalName (typeof (SavedByEarlierVersion).FullName);
+			string file = ConfigurationManager.OpenExeConfiguration (ConfigurationUserLevel.PerUserRoamingAndLocal).FilePath;
+			string assembly = typeof (ApplicationSettingsBase).Assembly.FullName;
+			byte[] previous = File.Exists (file) ? File.ReadAllBytes (file) : null;
+			Directory.CreateDirectory (Path.GetDirectoryName (file));
+			try {
+				File.WriteAllText (file, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<configuration>\n  <configSections>\n" +
+				"    <sectionGroup name=\"userSettings\" type=\"System.Configuration.UserSettingsGroup, " + assembly + "\">\n" +
+				"      <section name=\"" + name + "\" type=\"System.Configuration.ClientSettingsSection, " + assembly + "\" requirePermission=\"false\" />\n" +
+				"    </sectionGroup>\n  </configSections>\n  <userSettings><" + name + "><setting name=\"Text\" serializeAs=\"String\"><value>kept</value></setting></" + name + "></userSettings>\n</configuration>");
+				var settings = new SavedByEarlierVersion ();
+				Assert.AreEqual ("kept", settings.Text, "#1");
+				settings.Text = "changed";
+				settings.Save ();
+				Assert.AreEqual ("changed", new SavedByEarlierVersion ().Text, "#2");
+			} finally {
+				if (previous == null)
+					File.Delete (file);
+				else
+					File.WriteAllBytes (file, previous);
+			}
+		}
 	}
 }
 
