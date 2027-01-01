@@ -16,7 +16,7 @@ The name comes from the *retiarius*, the Roman gladiator who fought with a net.
 
 ## Status
 
-**Experimental.** Version 1.1.0 is the latest release. It was tried on LiberNT in virtual machines, 32-bit and 64-bit. Other systems are not a goal.
+**Experimental.** Version 1.1.1 is the latest release. It was tried on LiberNT in virtual machines, 32-bit and 64-bit. Other systems are not a goal.
 
 ## Install
 
@@ -64,6 +64,7 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 | | Prepare methods with `RuntimeHelpers.PrepareMethod` and `PrepareDelegate`, which used to do nothing |
 | | Run explicit static constructors and module initializers before the first method of the class or module is compiled, and module initializers in each application domain |
 | Visual Basic | Build `Microsoft.VisualBasic` from the .NET Framework reference source |
+| `System.Drawing` | `Icon` leaves the stream it reads open, and `Icon.Save` writes all the data of the icon |
 | Languages | Use the number separators, currency symbols and infinity symbols of Windows 11 |
 | COM | Pass `DBNull`, `Type.Missing` and `char` in a `VARIANT` as .NET Framework does |
 | | Use the default value of an argument that a COM caller marks as omitted |
@@ -92,6 +93,7 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 | Web sign-in | Add `System.IdentityModel.Services`, written for this project: WS-Federation sign-in and cookie sessions. Use `MachineKeySessionSecurityTokenHandler` for the session cookies |
 | ASP.NET | Sign the data protected by `MachineKey`, and use the same `machineKey` defaults as .NET Framework. Data protected by an older version cannot be read any more |
 | | Show response cookies in the request, and drop them from error pages |
+| | Apply the access rules of a site to all the names that open the same file, or refuse the address |
 | `System.Xml.Linq` | Support data binding to `XElement` and `XAttribute` |
 | `System.Diagnostics.Process` | Open the processes of services that run under another account |
 | `KeyContainerPermission` | Accept the valid flags |
@@ -101,7 +103,8 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 | .NET Remoting | Accept the `secure` property on IPC channels. It is recorded only: the channel does not check or protect anything more |
 | | Keep the port of an IPC channel open between calls, and throw `RemotingException` when it cannot be reached |
 | `RuntimeEnvironment` | End the runtime directory with a backslash |
-| Configuration | Read the `machine.config` of the .NET Framework 4 directory, where installers add their settings. It has to be installed with its `settings.map`. Applications made for .NET Framework 2.0 to 3.5 read this file too, not their own |
+| Configuration | Build `System.Configuration` from the .NET Framework reference source |
+| | Read the `machine.config` of the .NET Framework 4 directory, where installers add their settings. It has to be installed with its `settings.map`. Applications made for .NET Framework 2.0 to 3.5 read this file too, not their own |
 | | Accept a `machine.config` left by Wine Mono |
 | | Keep the settings and connection strings of `machine.config` when the application has its own. As on .NET Framework, adding a name that it already has is an error |
 | | Fix an endless loop on an element that was accepted but not read |
