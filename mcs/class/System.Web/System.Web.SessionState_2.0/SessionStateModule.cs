@@ -182,6 +182,7 @@ namespace System.Web.SessionState
 				return;
 
 			string new_path = UrlUtils.RemoveSessionId (base_path, file_path);
+			context.Request.CheckFilePath (new_path);
 			context.Request.SetFilePath (new_path);
 			context.Request.SetHeader (HeaderName, id);
 			context.Response.SetAppPathModifier (id);

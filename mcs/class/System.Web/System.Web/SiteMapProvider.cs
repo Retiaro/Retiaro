@@ -217,7 +217,7 @@ namespace System.Web
 				if (VirtualPathUtility.IsAppRelative (url) || !VirtualPathUtility.IsAbsolute (url))
 					url = VirtualPathUtility.Combine (VirtualPathUtility.AppendTrailingSlash (HttpRuntime.AppDomainAppVirtualPath), url);
 
-				AuthorizationSection config = (AuthorizationSection) WebConfigurationManager.GetSection (
+				AuthorizationSection config = (AuthorizationSection) WebConfigurationManager.GetSectionNoCheck (
 					"system.web/authorization",
 					url);
 				if (config != null)

@@ -509,7 +509,7 @@ namespace System.Web
 					return "/"; // required for 2.0
 
 				if (file_path == null)
-					file_path = UrlUtils.Canonic (ApplyUrlMapping (worker_request.GetFilePath ()));
+					file_path = UrlUtils.Canonic (ApplyUrlMapping (worker_request.GetFilePath ()).TrimEnd ());
 
 				return file_path;
 			}
@@ -1232,18 +1232,22 @@ namespace System.Web
 		
 		public string Path {
 			get {
-				if (unescaped_path == null) {
-					unescaped_path = PathNoValidation;
-					if (validateRequestNewMode) {
-						RequestValidator validator = RequestValidator.Current;
-						int validationFailureIndex;
-						
-						if (!validator.IsValidRequestString (HttpContext.Current, unescaped_path, RequestValidationSource.Path, null, out validationFailureIndex))
-							ThrowValidationException ("Path", "Path", unescaped_path);
-					}
-				}
-				
+				ValidatePath ();
 				return unescaped_path;
+			}
+		}
+
+		internal void ValidatePath ()
+		{
+			if (unescaped_path == null) {
+				unescaped_path = PathNoValidation;
+				if (validateRequestNewMode) {
+					RequestValidator validator = RequestValidator.Current;
+					int validationFailureIndex;
+
+					if (!validator.IsValidRequestString (HttpContext.Current, unescaped_path, RequestValidationSource.Path, null, out validationFailureIndex))
+						ThrowValidationException ("Path", "Path", unescaped_path);
+				}
 			}
 		}
 
@@ -1759,6 +1763,21 @@ namespace System.Web
 
 				return false;
 			}
+		}
+
+		internal void CheckFilePath ()
+		{
+			if (worker_request == null)
+				return;
+			if (RuntimeHelpers.RunningOnWindows && !FileUtils.RelaxedMapping && FileUtils.EndsWithFileSystemSpace (worker_request.GetFilePath ()))
+				throw FileUtils.PathNotFound (FilePath);
+			CheckFilePath (FilePath);
+		}
+
+		internal void CheckFilePath (string path)
+		{
+			if (worker_request != null && FileUtils.MayHaveOtherName (path))
+				FileUtils.CheckVirtualPath (path, worker_request.MapPath (path) ?? String.Empty);
 		}
 
 		internal void SetFilePath (string path)

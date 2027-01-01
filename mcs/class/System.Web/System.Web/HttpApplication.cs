@@ -1182,8 +1182,10 @@ namespace System.Web
 			if (stop_processing)
 				yield return true;
 			HttpRequest req = context.Request;
-			if (req != null)
+			if (req != null) {
 				req.Validate ();
+				req.CheckFilePath ();
+			}
 			context.MapRequestHandlerDone = false;
 			StartTimer ("BeginRequest");
 			eventHandler = Events [BeginRequestEvent];
@@ -1550,7 +1552,8 @@ namespace System.Web
 				return ret;
 
 			bool allowCache;
-			HttpHandlersSection httpHandlersSection = WebConfigurationManager.GetSection ("system.web/httpHandlers", req.Path) as HttpHandlersSection;
+			req.ValidatePath ();
+			HttpHandlersSection httpHandlersSection = WebConfigurationManager.GetSectionNoCheck ("system.web/httpHandlers", url) as HttpHandlersSection;
 			ret = httpHandlersSection.LocateHandler (verb, url, out allowCache);
 
 			IHttpHandler handler = ret as IHttpHandler;
