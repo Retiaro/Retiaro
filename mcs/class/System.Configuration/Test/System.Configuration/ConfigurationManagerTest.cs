@@ -195,6 +195,76 @@ namespace MonoTests.System.Configuration {
 			Assert.AreEqual ("exe", config.AppSettings.Settings ["a"].Value, "#1");
 			var forms = (AppSettingsSection) config.GetSection ("System.Windows.Forms.ApplicationConfigurationSection");
 			Assert.AreEqual ("PerMonitorV2", forms.Settings ["DpiAwareness"].Value, "#2");
+
+			const string serializer = "system.runtime.serialization/dataContractSerializer";
+			const string type = "System.Runtime.Serialization.Configuration.DataContractSerializerSection";
+			foreach (string exe in new [] { "<system.runtime.serialization><dataContractSerializer/></system.runtime.serialization>", "" }) {
+				config = OpenMapped (SomeSections, exe, out file);
+				Assert.AreEqual (type, config.GetSection (serializer).GetType ().FullName, "#3");
+				Assert.IsNotNull (config.GetSectionGroup ("system.runtime.serialization"), "#4");
+			}
+
+			string machine = Path.Combine (tempFolder, "mapped-machine.config");
+			foreach (ConfigurationSaveMode mode in new [] { ConfigurationSaveMode.Modified, ConfigurationSaveMode.Minimal, ConfigurationSaveMode.Full }) {
+				foreach (bool useGroup in new [] { false, true }) {
+					string id = "#5 " + mode + " " + useGroup;
+					config = OpenMapped (SomeSections, "", out file);
+					config.GetSection (serializer);
+					config.AppSettings.Settings.Add ("e", "exe");
+					config.Save (mode);
+
+					for (int i = 0; i < 2; i++) {
+						config = ConfigurationManager.OpenMappedMachineConfiguration (new ConfigurationFileMap (machine));
+						if (useGroup)
+							Assert.AreEqual (1, config.GetSectionGroup ("system.runtime.serialization").Sections.Count, id);
+						config.AppSettings.Settings.Add ("k" + i, "machine");
+						config.Save (mode);
+					}
+
+					var map = new ExeConfigurationFileMap { MachineConfigFilename = machine, ExeConfigFilename = file };
+					config = ConfigurationManager.OpenMappedExeConfiguration (map, ConfigurationUserLevel.None);
+					Assert.AreEqual (type, config.GetSection (serializer).GetType ().FullName, id);
+					Assert.AreEqual ("exe", config.AppSettings.Settings ["e"].Value, id);
+					config = ConfigurationManager.OpenMappedMachineConfiguration (new ConfigurationFileMap (machine));
+					Assert.AreEqual ("k0,k1", string.Join (",", config.AppSettings.Settings.AllKeys), id);
+				}
+			}
+		}
+
+		[Test]
+		public void SaveWithOldMachineConfig ()
+		{
+			if (RuntimeInformation.FrameworkDescription.StartsWith (".NET Framework", StringComparison.Ordinal))
+				Assert.Ignore ("Only for files made by Mono.");
+
+			const string group = "system.runtime.serialization";
+			const string serializer = group + "/dataContractSerializer";
+			string file, machine = Path.Combine (tempFolder, "mapped-machine.config");
+			OpenMapped (SomeSections, "", out file);
+			var map = new ConfigurationFileMap (machine);
+			string before = File.ReadAllText (machine);
+			SysConfig config = ConfigurationManager.OpenMappedMachineConfiguration (map);
+			Assert.AreEqual (1, config.GetSectionGroup (group).Sections.Count, "#1");
+			config.Save (ConfigurationSaveMode.Modified);
+			Assert.AreEqual (before, File.ReadAllText (machine), "#2");
+
+			config.Save (ConfigurationSaveMode.Full);
+			config.Sections.Add ("first", new AppSettingsSection ());
+			config.Save ();
+			config.GetSectionGroup (group).Sections.Add ("second", new AppSettingsSection ());
+			config.Save ();
+			config.Sections.Add ("third", new AppSettingsSection ());
+			config.Save ();
+
+			config = ConfigurationManager.OpenMappedMachineConfiguration (map);
+			foreach (string name in new [] { "first", group + "/second", "third", serializer })
+				Assert.IsNotNull (config.GetSection (name), "#3 " + name);
+
+			const string declaration = "<section name=\"dataContractSerializer\" type=\"System.Runtime.Serialization.Configuration.DataContractSerializerSection, System.Runtime.Serialization, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089\" />";
+			config = OpenMapped (SomeSections, "<configSections><sectionGroup name=\"" + group + "\" type=\"System.Runtime.Serialization.Configuration.SerializationSectionGroup, System.Runtime.Serialization, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089\">" + declaration + "</sectionGroup></configSections>", out file);
+			config.Sections.Add ("other", new AppSettingsSection ());
+			config.Save ();
+			Assert.IsTrue (File.ReadAllText (file).Contains (declaration), "#4 " + File.ReadAllText (file));
 		}
 
 		[Test]

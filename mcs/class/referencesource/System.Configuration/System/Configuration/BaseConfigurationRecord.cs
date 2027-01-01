@@ -2402,6 +2402,9 @@ namespace System.Configuration {
 
                                 if (parentFactoryRecord != null) {
                                     factoryRecord = parentFactoryRecord.CloneSectionGroup(typeName, xmlUtil.Filename, lineNumber);
+#if MONO
+                                    factoryRecord.IsUndeclared = false;
+#endif
                                 }
                                 else {
                                     factoryRecord = new FactoryRecord(configKey, parentConfigKey, tagName, typeName, xmlUtil.Filename, lineNumber);
@@ -2603,6 +2606,9 @@ namespace System.Configuration {
                                     // which is what we want - if this record is a duplicate of an ancestor,
                                     // the ancestor may be from a trusted config record.
                                     factoryRecord = parentFactoryRecord.CloneSection(xmlUtil.Filename, lineNumber);
+#if MONO
+                                    factoryRecord.IsUndeclared = false;
+#endif
                                 }
                                 else {
                                     factoryRecord = new FactoryRecord(
@@ -4477,8 +4483,38 @@ namespace System.Configuration {
                                 null,                                       // filename
                                 -1);                                        // lineNumber
                 }
+#if MONO
+                AddMissingMachineSections(factoryList);
+#endif
             }
         }
+
+#if MONO
+        // An installer keeps a machine.config that is already there, as applications may have changed
+        // it. Declare the section that the files made for an older version of Mono do not have.
+        private static void AddMissingMachineSections(Hashtable factoryList) {
+            const string group = "system.runtime.serialization";
+            const string name = "dataContractSerializer";
+            const string assembly = ", System.Runtime.Serialization, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089";
+
+            FactoryRecord groupRecord = (FactoryRecord)factoryList[group];
+            if (groupRecord == null) {
+                factoryList[group] = new FactoryRecord(group, string.Empty, group,
+                    "System.Runtime.Serialization.Configuration.SerializationSectionGroup" + assembly, null, -1) { IsUndeclared = true };
+            }
+            else if (!groupRecord.IsGroup) {
+                return;
+            }
+
+            string configKey = CombineConfigKey(group, name);
+            if (factoryList[configKey] == null) {
+                factoryList[configKey] = new FactoryRecord(configKey, group, name,
+                    "System.Runtime.Serialization.Configuration.DataContractSerializerSection" + assembly,
+                    true, ConfigurationAllowDefinition.Everywhere, ConfigurationAllowExeDefinition.MachineToApplication,
+                    OverrideModeSetting.SectionDefault, true, true, true, true, null, -1);
+            }
+        }
+#endif
 
         // We reserve all attribute names starting with config or lock
         internal static bool IsReservedAttributeName(string name) {
