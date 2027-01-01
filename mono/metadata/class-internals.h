@@ -175,6 +175,7 @@ typedef struct {
 	MonoClassField *field;
 	guint32 offset;
 	MonoMarshalSpec *mspec;
+	gboolean is_recursive;
 } MonoMarshalField;
 
 typedef struct {
@@ -185,6 +186,7 @@ typedef struct {
 	MonoMethod *ptr_to_str;
 	MonoMethod *str_to_ptr;
 	gboolean has_missing_types; /* see mono_field_type_is_missing (), includes the parent and the nested structures */
+	gboolean is_recursive;
 	MonoMarshalField fields [MONO_ZERO_LEN_ARRAY];
 } MonoMarshalType;
 

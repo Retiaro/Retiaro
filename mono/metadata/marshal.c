@@ -5755,6 +5755,8 @@ mono_struct_delete_old (MonoClass *klass, char *ptr)
 
 		if (ftype->attrs & FIELD_ATTRIBUTE_STATIC)
 			continue;
+		if (info->fields [i].is_recursive)
+			continue;
 
 		mono_type_to_unmanaged (ftype, info->fields [i].mspec, TRUE, 
 					m_class_is_unicode (klass), &conv);
@@ -5768,13 +5770,9 @@ mono_struct_delete_old (MonoClass *klass, char *ptr)
 				continue;
 			}
 			break;
-		case MONO_MARSHAL_CONV_OBJECT_STRUCT: {
-			MonoClass *fclass = mono_class_from_mono_type_internal (ftype);
-
-			if (fclass != klass)
-				mono_struct_delete_old (fclass, cpos);
+		case MONO_MARSHAL_CONV_OBJECT_STRUCT:
+			mono_struct_delete_old (mono_class_from_mono_type_internal (ftype), cpos);
 			break;
-		}
 		case MONO_MARSHAL_CONV_ARRAY_BYVALARRAY: {
 			MonoClass *eklass = m_class_get_element_class (mono_class_from_mono_type_internal (ftype));
 			int j, esize;
@@ -5997,6 +5995,73 @@ mono_marshal_is_loading_type_info (MonoClass *klass)
 	return g_slist_find (loads_list, klass) != NULL;
 }
 
+static gboolean
+class_includes (MonoClass *klass, MonoClass *included)
+{
+	MonoClassField *field;
+	gpointer iter = NULL;
+
+	if (klass == included)
+		return TRUE;
+	if (m_class_get_parent (klass) && class_includes (m_class_get_parent (klass), included))
+		return TRUE;
+	while ((field = mono_class_get_fields_internal (klass, &iter))) {
+		if (field->type->attrs & FIELD_ATTRIBUTE_STATIC)
+			continue;
+		if (MONO_TYPE_ISSTRUCT (field->type) && class_includes (mono_class_from_mono_type_internal (field->type), included))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static gboolean
+includes_loading_class (MonoClass *klass)
+{
+	GSList *l;
+
+	for (l = (GSList *)mono_native_tls_get_value (load_type_info_tls_id); l; l = l->next)
+		if (class_includes (klass, (MonoClass *)l->data))
+			return TRUE;
+	return FALSE;
+}
+
+static MonoMarshalType *
+load_type_info (MonoClass *klass, gboolean *is_partial);
+
+static void
+load_embedded_type_info (MonoClass *klass, MonoMarshalType *info, MonoMarshalField *field, gboolean *is_partial)
+{
+	MonoType *type = field->field->type;
+	gboolean const is_struct = MONO_TYPE_ISSTRUCT (type);
+	MonoMarshalConv conv;
+
+	if (!is_struct && !MONO_TYPE_IS_REFERENCE (type))
+		return;
+	mono_type_to_unmanaged (type, field->mspec, TRUE, m_class_is_unicode (klass), &conv);
+	if (!is_struct && conv != MONO_MARSHAL_CONV_OBJECT_STRUCT && conv != MONO_MARSHAL_CONV_ARRAY_BYVALARRAY)
+		return;
+
+	MonoClass *embedded = m_class_get_element_class (mono_class_from_mono_type_internal (type));
+
+	if (!is_struct && class_includes (embedded, klass)) {
+		field->is_recursive = TRUE;
+		info->is_recursive = TRUE;
+	} else if (!is_struct && includes_loading_class (embedded)) {
+		field->is_recursive = TRUE;
+		*is_partial = TRUE;
+	} else {
+		gboolean is_embedded_partial;
+		MonoMarshalType *embedded_info = load_type_info (embedded, &is_embedded_partial);
+
+		if (is_struct) {
+			info->is_recursive |= embedded_info->is_recursive;
+			*is_partial |= is_embedded_partial;
+		} else {
+			field->is_recursive = embedded_info->is_recursive || (is_embedded_partial && conv == MONO_MARSHAL_CONV_OBJECT_STRUCT);
+		}
+	}
+}
+
 /**
  * mono_marshal_load_type_info:
  *
@@ -6009,6 +6074,14 @@ mono_marshal_is_loading_type_info (MonoClass *klass)
 MonoMarshalType *
 mono_marshal_load_type_info (MonoClass* klass)
 {
+	gboolean is_partial;
+
+	return load_type_info (klass, &is_partial);
+}
+
+static MonoMarshalType *
+load_type_info (MonoClass *klass, gboolean *is_partial)
+{
 	int j, count = 0;
 	guint32 native_size = 0, min_align = 1, packing;
 	MonoMarshalType *info;
@@ -6018,6 +6091,8 @@ mono_marshal_load_type_info (MonoClass* klass)
 	GSList *loads_list;
 
 	g_assert (klass != NULL);
+
+	*is_partial = FALSE;
 
 	info = mono_class_get_marshal_info (klass);
 	if (info)
@@ -6057,13 +6132,14 @@ mono_marshal_load_type_info (MonoClass* klass)
 	mono_metadata_packing_from_typedef (m_class_get_image (klass), m_class_get_type_token (klass), NULL, &native_size);
 
 	if (m_class_get_parent (klass)) {
-		int parent_size = mono_class_native_size (m_class_get_parent (klass), NULL);
+		MonoMarshalType *parent_info = load_type_info (m_class_get_parent (klass), is_partial);
+		int parent_size = parent_info->native_size;
 
 		/* Add parent size to real size */
 		native_size += parent_size;
 		info->native_size = parent_size;
-		MonoMarshalType *parent_info = mono_class_get_marshal_info (m_class_get_parent (klass));
-		info->has_missing_types = parent_info && parent_info->has_missing_types;
+		info->has_missing_types = parent_info->has_missing_types;
+		info->is_recursive = parent_info->is_recursive;
 	}
 
 	packing = m_class_get_packing_size (klass) ? m_class_get_packing_size (klass) : 8;
@@ -6097,11 +6173,16 @@ mono_marshal_load_type_info (MonoClass* klass)
 			continue;
 		}
 
+		load_embedded_type_info (klass, info, &info->fields [j], is_partial);
+		if (info->fields [j].is_recursive)
+			size = align = TARGET_SIZEOF_VOID_P;
+		else
+			size = mono_marshal_type_size (field->type, info->fields [j].mspec,
+						       &align, TRUE, m_class_is_unicode (klass));
+
 		switch (layout) {
 		case TYPE_ATTRIBUTE_AUTO_LAYOUT:
 		case TYPE_ATTRIBUTE_SEQUENTIAL_LAYOUT:
-			size = mono_marshal_type_size (field->type, info->fields [j].mspec, 
-						       &align, TRUE, m_class_is_unicode (klass));
 			align = m_class_get_packing_size (klass) ? MIN (m_class_get_packing_size (klass), align): align;
 			min_align = MAX (align, min_align);
 			info->fields [j].offset = info->native_size;
@@ -6110,8 +6191,6 @@ mono_marshal_load_type_info (MonoClass* klass)
 			info->native_size = info->fields [j].offset + size;
 			break;
 		case TYPE_ATTRIBUTE_EXPLICIT_LAYOUT:
-			size = mono_marshal_type_size (field->type, info->fields [j].mspec, 
-						       &align, TRUE, m_class_is_unicode (klass));
 			min_align = MAX (align, min_align);
 			info->fields [j].offset = field->offset - MONO_ABI_SIZEOF (MonoObject);
 			info->native_size = MAX (info->native_size, info->fields [j].offset + size);
@@ -6155,7 +6234,7 @@ mono_marshal_load_type_info (MonoClass* klass)
 	}
 
 	/* If this is an array type, ensure that we have element info */
-	if (m_class_get_rank (klass) && !mono_marshal_is_loading_type_info (m_class_get_element_class (klass))) {
+	if (m_class_get_rank (klass) && !includes_loading_class (m_class_get_element_class (klass))) {
 		mono_marshal_load_type_info (m_class_get_element_class (klass));
 	}
 
