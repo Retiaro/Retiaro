@@ -3746,6 +3746,13 @@ mono_jit_create_remoting_trampoline (MonoDomain *domain, MonoMethod *method, Mon
 
 	error_init (error);
 
+	ERROR_DECL (sig_error);
+	if (!mono_method_signature_checked (method, sig_error)) {
+		mono_error_cleanup (sig_error);
+		/* A type is missing: it is searched again at each call */
+		return mono_create_specific_trampoline (method, MONO_TRAMPOLINE_GENERIC_VIRTUAL_REMOTING, domain, NULL);
+	}
+
 	if ((method->flags & METHOD_ATTRIBUTE_VIRTUAL) && mono_method_signature_internal (method)->generic_param_count) {
 		return mono_create_specific_trampoline (method, MONO_TRAMPOLINE_GENERIC_VIRTUAL_REMOTING,
 			domain, NULL);

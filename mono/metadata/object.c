@@ -1284,6 +1284,36 @@ field_is_special_static (MonoClass *fklass, MonoClassField *field)
 }
 
 /*
+ * Interface methods whose signature could not be loaded when their IMT slot was computed.
+ * They keep the same slot if the signature can be loaded later. LOCKING: loader lock.
+ */
+static GHashTable *imt_methods_without_signature;
+
+static MonoMethodSignature*
+get_signature_for_imt_slot (MonoMethod *method)
+{
+	MonoMethodSignature *sig = mono_class_try_get_method_signature (method);
+	mono_memory_barrier ();
+	if (G_LIKELY (sig && !imt_methods_without_signature))
+		return sig;
+
+	mono_loader_lock ();
+	if (!imt_methods_without_signature)
+		imt_methods_without_signature = g_hash_table_new (mono_aligned_addr_hash, NULL);
+	/* Another thread which loads the signature after this takes the lock */
+	mono_memory_barrier ();
+	if (g_hash_table_lookup (imt_methods_without_signature, method)) {
+		sig = NULL;
+	} else if (!sig) {
+		sig = method->signature;
+		if (!sig)
+			g_hash_table_insert (imt_methods_without_signature, method, method);
+	}
+	mono_loader_unlock ();
+	return sig;
+}
+
+/*
  * mono_method_get_imt_slot:
  *
  *   The IMT slot is embedded into AOTed code, so this must return the same value
@@ -1314,8 +1344,8 @@ mono_method_get_imt_slot (MonoMethod *method)
 	if (method->is_inflated)
 		method = ((MonoMethodInflated*)method)->declaring;
 
-	sig = mono_method_signature_internal (method);
-	hashes_count = sig->param_count + 4;
+	sig = get_signature_for_imt_slot (method);
+	hashes_count = sig ? sig->param_count + 4 : 3;
 	hashes_start = (guint32 *)g_malloc (hashes_count * sizeof (guint32));
 	hashes = hashes_start;
 
@@ -1328,9 +1358,11 @@ mono_method_get_imt_slot (MonoMethod *method)
 	hashes [0] = mono_metadata_str_hash (m_class_get_name (method->klass));
 	hashes [1] = mono_metadata_str_hash (m_class_get_name_space (method->klass));
 	hashes [2] = mono_metadata_str_hash (method->name);
-	hashes [3] = mono_metadata_type_hash (sig->ret);
-	for (i = 0; i < sig->param_count; i++) {
-		hashes [4 + i] = mono_metadata_type_hash (sig->params [i]);
+	if (sig) {
+		hashes [3] = mono_metadata_type_hash (sig->ret);
+		for (i = 0; i < sig->param_count; i++) {
+			hashes [4 + i] = mono_metadata_type_hash (sig->params [i]);
+		}
 	}
 
 	/* Setup internal state */

@@ -12,7 +12,8 @@
 
 .class public auto ansi beforefieldinit Foo`1<T> extends [mscorlib]System.Object
 {
-	.field private class [mscorlib]System.__Type bad_bad_field
+	/* A class can be loaded without the type of a reference field, but not without the type of a value type field */
+	.field private valuetype [mscorlib]System.__Type bad_bad_field
 
 	.method public hidebysig  specialname  rtspecialname 
 	instance default void '.ctor' ()  cil managed 

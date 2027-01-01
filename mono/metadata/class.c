@@ -207,7 +207,7 @@ mono_class_from_typeref_checked (MonoImage *image, guint32 type_token, MonoError
 	g_assert (image->references [idx - 1]);
 
 	/* If the assembly did not load, register this as a type load exception */
-	if (image->references [idx - 1] == REFERENCE_MISSING){
+	if (image->references [idx - 1] == REFERENCE_MISSING && !mono_assembly_resolve_missing_reference (image, idx - 1)) {
 		MonoAssemblyName aname;
 		memset (&aname, 0, sizeof (MonoAssemblyName));
 		char *human_name;
@@ -1201,15 +1201,12 @@ mono_class_inflate_generic_method_full_checked (MonoMethod *method, MonoClass *k
 
 	UnlockedAdd (&mono_inflated_methods_size,  sizeof (MonoMethodInflated));
 
-	sig = mono_method_signature_internal (method);
-	if (!sig) {
-		char *name = mono_type_get_full_name (method->klass);
-		mono_error_set_bad_image (error, mono_method_get_image (method), "Could not resolve signature of method %s:%s", name, method->name);
-		g_free (name);
-		goto fail;
-	}
+	/* The signature can have a type which is missing, its users report the error */
+	ERROR_DECL (sig_error);
+	sig = mono_method_signature_checked (method, sig_error);
+	mono_error_cleanup (sig_error);
 
-	if (sig->pinvoke) {
+	if (sig ? sig->pinvoke : ((method->iflags & METHOD_IMPL_ATTRIBUTE_INTERNAL_CALL) || (method->flags & METHOD_ATTRIBUTE_PINVOKE_IMPL))) {
 		memcpy (&iresult->method.pinvoke, method, sizeof (MonoMethodPInvoke));
 	} else {
 		memcpy (&iresult->method.method, method, sizeof (MonoMethod));
@@ -2475,6 +2472,7 @@ mono_class_get_field_from_name_full (MonoClass *klass, const char *name, MonoTyp
 
 	while (klass) {
 		int fcount = mono_class_get_field_count (klass);
+		MonoClassField *missing = NULL;
 		for (i = 0; i < fcount; ++i) {
 			MonoClassField *field = &m_class_get_fields (klass) [i];
 
@@ -2482,12 +2480,26 @@ mono_class_get_field_from_name_full (MonoClass *klass, const char *name, MonoTyp
 				continue;
 
 			if (type) {
-				MonoType *field_type = mono_metadata_get_corresponding_field_from_generic_type_definition (field)->type;
+				MonoClassField *def_field = mono_metadata_get_corresponding_field_from_generic_type_definition (field);
+				if (G_UNLIKELY (mono_field_type_is_missing (def_field))) {
+					ERROR_DECL (error);
+					mono_field_get_type_checked (def_field, error);
+					if (!is_ok (error)) {
+						/* Nothing to compare. Use it if no other field has this name. */
+						mono_error_cleanup (error);
+						if (!missing)
+							missing = field;
+						continue;
+					}
+				}
+				MonoType *field_type = def_field->type;
 				if (!mono_metadata_type_equal_full (type, field_type, TRUE))
 					continue;
 			}
 			return field;
 		}
+		if (missing)
+			return missing;
 		klass = m_class_get_parent (klass);
 	}
 	return NULL;
@@ -5378,7 +5390,7 @@ mono_field_get_type_internal (MonoClassField *field)
 		mono_trace_warning (MONO_TRACE_TYPE, "Could not load field's type due to %s", mono_error_get_message (error));
 		mono_error_cleanup (error);
 	}
-	return type;
+	return field->type;
 }
 
 /**
@@ -5399,6 +5411,9 @@ mono_field_get_type (MonoClassField *field)
 	return type;
 }
 
+static MonoType*
+load_field_type (MonoClassField *field, MonoError *error);
+
 /**
  * mono_field_get_type_checked:
  * \param field the \c MonoClassField to act on
@@ -5411,10 +5426,32 @@ mono_field_get_type_checked (MonoClassField *field, MonoError *error)
 {
 	error_init (error);
 	MonoType *type = field->type;
-	if (type)
+	if (!type) {
+		mono_field_resolve_type (field, error);
+		return_val_if_nok (error, NULL);
+		type = field->type;
+	}
+	if (G_LIKELY (!type->missing))
 		return type;
-	mono_field_resolve_type (field, error);
-	return field->type;
+
+	/* Try again: an AssemblyResolve handler might be able to find the assembly now. */
+	type = load_field_type (field, error);
+	return_val_if_nok (error, NULL);
+	if (mono_type_has_exceptions (type)) {
+		MonoClass *field_class;
+		if (type->type == MONO_TYPE_ARRAY)
+			field_class = type->data.array->eklass;
+		else if (type->type == MONO_TYPE_GENERICINST)
+			field_class = mono_class_create_generic_inst (type->data.generic_class);
+		else
+			field_class = type->data.klass;
+		mono_error_set_for_class_failure (error, field_class);
+		return NULL;
+	}
+	/* The stand-in has the same storage as the real type, so this is safe even if there are instances. */
+	mono_memory_barrier ();
+	field->type = type;
+	return type;
 }
 
 /**
@@ -5771,7 +5808,7 @@ mono_class_get_method_from_name_checked (MonoClass *klass, const char *name,
 
 			if (method->name[0] == name [0] && 
 				!strcmp (name, method->name) &&
-				(param_count == -1 || mono_method_signature_internal (method)->param_count == param_count) &&
+				(param_count == -1 || (mono_method_signature_internal (method) && mono_method_signature_internal (method)->param_count == param_count)) &&
 				((method->flags & flags) == flags)) {
 				res = method;
 				break;
@@ -6387,71 +6424,173 @@ mono_generic_class_is_generic_type_definition (MonoGenericClass *gklass)
 	return gklass->context.class_inst == mono_class_get_generic_container (gklass->container_class)->context.class_inst;
 }
 
-void
-mono_field_resolve_type (MonoClassField *field, MonoError *error)
+/*
+ * load_field_type:
+ *
+ * Load the type of FIELD from the metadata. Returns NULL and sets ERROR if this is not possible.
+ */
+static MonoType*
+load_field_type (MonoClassField *field, MonoError *error)
 {
 	MonoClass *klass = field->parent;
 	MonoImage *image = m_class_get_image (klass);
 	MonoClass *gtd = mono_class_is_ginst (klass) ? mono_class_get_generic_type_definition (klass) : NULL;
-	MonoType *ftype;
 	int field_idx = field - m_class_get_fields (klass);
 
 	error_init (error);
 
 	if (gtd) {
-		MonoClassField *gfield = &m_class_get_fields (gtd) [field_idx];
-		MonoType *gtype = mono_field_get_type_checked (gfield, error);
-		if (!is_ok (error)) {
-			char *full_name = mono_type_get_full_name (gtd);
-			mono_class_set_type_load_failure (klass, "Could not load generic type of field '%s:%s' (%d) due to: %s", full_name, gfield->name, field_idx, mono_error_get_message (error));
-			g_free (full_name);
-		}
+		MonoType *gtype = mono_field_get_type_checked (&m_class_get_fields (gtd) [field_idx], error);
+		return_val_if_nok (error, NULL);
 
-		ftype = mono_class_inflate_generic_type_no_copy (image, gtype, mono_class_get_context (klass), error);
-		if (!is_ok (error)) {
-			char *full_name = mono_type_get_full_name (klass);
-			mono_class_set_type_load_failure (klass, "Could not load instantiated type of field '%s:%s' (%d) due to: %s", full_name, field->name, field_idx, mono_error_get_message (error));
-			g_free (full_name);
-		}
-	} else {
-		const char *sig;
-		guint32 cols [MONO_FIELD_SIZE];
-		MonoGenericContainer *container = NULL;
-		int idx = mono_class_get_first_field_idx (klass) + field_idx;
+		MonoType *ftype = mono_class_inflate_generic_type_no_copy (image, gtype, mono_class_get_context (klass), error);
+		return_val_if_nok (error, NULL);
+		return ftype;
+	}
 
-		/*FIXME, in theory we do not lazy load SRE fields*/
-		g_assert (!image_is_dynamic (image));
+	const char *sig;
+	guint32 cols [MONO_FIELD_SIZE];
+	MonoGenericContainer *container = mono_class_is_gtd (klass) ? mono_class_get_generic_container (klass) : NULL;
+	int idx = mono_class_get_first_field_idx (klass) + field_idx;
 
-		if (mono_class_is_gtd (klass)) {
-			container = mono_class_get_generic_container (klass);
-		} else if (gtd) {
-			container = mono_class_get_generic_container (gtd);
-			g_assert (container);
-		}
+	/*FIXME, in theory we do not lazy load SRE fields*/
+	g_assert (!image_is_dynamic (image));
 
-		/* first_field_idx and idx points into the fieldptr table */
-		mono_metadata_decode_table_row (image, MONO_TABLE_FIELD, idx, cols, MONO_FIELD_SIZE);
+	/* first_field_idx and idx points into the fieldptr table */
+	mono_metadata_decode_table_row (image, MONO_TABLE_FIELD, idx, cols, MONO_FIELD_SIZE);
 
-		if (!mono_verifier_verify_field_signature (image, cols [MONO_FIELD_SIGNATURE], error)) {
+	sig = mono_metadata_blob_heap (image, cols [MONO_FIELD_SIGNATURE]);
+
+	mono_metadata_decode_value (sig, &sig);
+	/* FIELD signature == 0x06 */
+	g_assert (*sig == 0x06);
+
+	return mono_metadata_parse_type_checked (image, container, cols [MONO_FIELD_FLAGS], FALSE, sig + 1, &sig, error);
+}
+
+/*
+ * create_missing_field_type:
+ *
+ * Create the type which stands for the type of FIELD when it can't be loaded. Like .NET Framework,
+ * this only needs the signature: if it says that the field is a reference or a pointer, the size
+ * of the field is known. Returns NULL for value types, the class can't be loaded without them.
+ */
+static MonoType*
+create_missing_field_type (MonoClassField *field)
+{
+	MonoClass *klass = field->parent;
+	MonoClass *def = mono_class_is_ginst (klass) ? mono_class_get_generic_type_definition (klass) : klass;
+	MonoImage *image = m_class_get_image (def);
+	guint32 cols [MONO_FIELD_SIZE];
+	const char *sig;
+	MonoClass *stand_in;
+
+	if (image_is_dynamic (image))
+		return NULL;
+
+	mono_metadata_decode_table_row (image, MONO_TABLE_FIELD, mono_class_get_first_field_idx (def) + (field - m_class_get_fields (klass)), cols, MONO_FIELD_SIZE);
+	sig = mono_metadata_blob_heap (image, cols [MONO_FIELD_SIGNATURE]);
+	mono_metadata_decode_value (sig, &sig);
+	if (*sig != 0x06)
+		return NULL;
+	sig ++;
+	while (*sig == MONO_TYPE_CMOD_REQD || *sig == MONO_TYPE_CMOD_OPT)
+		mono_metadata_parse_custom_mod (image, NULL, sig, &sig);
+
+	switch ((guint8)*sig) {
+	case MONO_TYPE_CLASS:
+	case MONO_TYPE_SZARRAY:
+	case MONO_TYPE_ARRAY:
+		stand_in = mono_defaults.object_class;
+		break;
+	case MONO_TYPE_GENERICINST:
+		stand_in = sig [1] == MONO_TYPE_CLASS ? mono_defaults.object_class : NULL;
+		break;
+	case MONO_TYPE_PTR:
+	case MONO_TYPE_FNPTR:
+		stand_in = mono_defaults.int_class;
+		break;
+	default:
+		stand_in = NULL;
+		break;
+	}
+
+	/* A constant has no storage, its value is only in the metadata */
+	if (!stand_in && (cols [MONO_FIELD_FLAGS] & FIELD_ATTRIBUTE_LITERAL))
+		stand_in = mono_defaults.int_class;
+	if (!stand_in)
+		return NULL;
+
+	MonoType *type = (MonoType *)mono_class_alloc0 (klass, MONO_SIZEOF_TYPE);
+	memcpy (type, m_class_get_byval_arg (stand_in), MONO_SIZEOF_TYPE);
+	type->attrs = cols [MONO_FIELD_FLAGS];
+	type->missing = TRUE;
+	return type;
+}
+
+/*
+ * mono_field_set_type_missing:
+ *
+ * Called when the type of FIELD is known but can't be used, because its class failed to load.
+ * Returns FALSE if the class can't be loaded without this type.
+ */
+gboolean
+mono_field_set_type_missing (MonoClassField *field)
+{
+	if (mono_field_type_is_missing (field))
+		return TRUE;
+
+	MonoType *type = create_missing_field_type (field);
+	if (!type)
+		return FALSE;
+	mono_memory_barrier ();
+	field->type = type;
+	return TRUE;
+}
+
+/*
+ * mono_field_resolve_type:
+ *
+ * Set FIELD->type. If the type can't be loaded, FIELD->type is a stand-in when the class can be
+ * used without it (see mono_field_type_is_missing ()). Otherwise, the class is marked as failed
+ * and ERROR is set.
+ */
+void
+mono_field_resolve_type (MonoClassField *field, MonoError *error)
+{
+	MonoClass *klass = field->parent;
+	MonoImage *image = m_class_get_image (klass);
+	int field_idx = field - m_class_get_fields (klass);
+	MonoType *ftype;
+
+	error_init (error);
+
+	if (!mono_class_is_ginst (klass)) {
+		guint32 sig = mono_metadata_decode_table_row_col (image, MONO_TABLE_FIELD, mono_class_get_first_field_idx (klass) + field_idx, MONO_FIELD_SIGNATURE);
+		if (!mono_verifier_verify_field_signature (image, sig, error)) {
 			mono_class_set_type_load_failure (klass, "%s", mono_error_get_message (error));
 			return;
 		}
+	}
 
-		sig = mono_metadata_blob_heap (image, cols [MONO_FIELD_SIGNATURE]);
-
-		mono_metadata_decode_value (sig, &sig);
-		/* FIELD signature == 0x06 */
-		g_assert (*sig == 0x06);
-
-		ftype = mono_metadata_parse_type_checked (image, container, cols [MONO_FIELD_FLAGS], FALSE, sig + 1, &sig, error);
-		if (!ftype) {
-			char *full_name = mono_type_get_full_name (klass);
+	ftype = load_field_type (field, error);
+	if (!ftype) {
+		char *full_name = mono_type_get_full_name (klass);
+		ftype = create_missing_field_type (field);
+		if (ftype) {
+			mono_trace (G_LOG_LEVEL_INFO, MONO_TRACE_TYPE, "Could not load type of field '%s:%s' (%d), the class is loaded without it: %s", full_name, field->name, field_idx, mono_error_get_message (error));
+			mono_error_cleanup (error);
+			error_init (error);
+		} else {
 			mono_class_set_type_load_failure (klass, "Could not load type of field '%s:%s' (%d) due to: %s", full_name, field->name, field_idx, mono_error_get_message (error));
-			g_free (full_name);
 		}
+		g_free (full_name);
+		if (!ftype)
+			return;
 	}
 	mono_memory_barrier ();
-	field->type = ftype;
+	/* Another thread might have set it, and even replaced a stand-in with the real type since */
+	mono_atomic_cas_ptr ((volatile gpointer *)&field->type, ftype, NULL);
 }
 
 static guint32

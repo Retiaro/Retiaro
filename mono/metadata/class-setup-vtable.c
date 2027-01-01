@@ -8,6 +8,7 @@
  * Licensed under the MIT license. See LICENSE file in the project root for full license information.
  */
 #include <config.h>
+#include <mono/metadata/verify-internals.h>
 #include <mono/metadata/class-init.h>
 #include <mono/metadata/class-init-internals.h>
 #include <mono/metadata/class-internals.h>
@@ -446,10 +447,481 @@ is_wcf_hack_disabled (void)
 	return disabled == 1;
 }
 
+/*
+ * Comparison of the signatures of virtual methods which have types that can't be loaded.
+ *
+ * .NET Framework accepts a class if a reference type of a virtual method is missing. Only the callers of
+ * the method fail. These functions read the signatures from the metadata. Types are compared as usual
+ * when they can be loaded, by token otherwise.
+ */
+typedef struct {
+	MonoImage *image;
+	MonoGenericContainer *container;
+	MonoGenericContext *context;
+	const char *ptr, *end;
+	gboolean failed;
+} RawSignature;
+
+static gboolean
+raw_method_is_known_missing (RawSignature *sig);
+
+static gboolean
+raw_signature_init (RawSignature *sig, MonoMethod *method)
+{
+	sig->failed = FALSE;
+	sig->context = method->is_inflated ? mono_method_get_context (method) : NULL;
+	while (method->is_inflated)
+		method = ((MonoMethodInflated*)method)->declaring;
+
+	sig->image = m_class_get_image (method->klass);
+	if (image_is_dynamic (sig->image) || mono_metadata_token_table (method->token) != MONO_TABLE_METHOD || !mono_metadata_token_index (method->token))
+		return FALSE;
+
+	sig->container = mono_method_get_generic_container (method);
+	if (!sig->container)
+		sig->container = mono_class_try_get_generic_container (method->klass);
+
+	guint32 offset = mono_metadata_decode_table_row_col (sig->image, MONO_TABLE_METHOD, mono_metadata_token_index (method->token) - 1, MONO_METHOD_SIGNATURE);
+	ERROR_DECL (error);
+	if (!mono_verifier_verify_method_signature (sig->image, offset, error)) {
+		mono_error_cleanup (error);
+		return FALSE;
+	}
+	sig->ptr = mono_metadata_blob_heap (sig->image, offset);
+	guint32 size = mono_metadata_decode_blob_size (sig->ptr, &sig->ptr);
+	sig->end = sig->ptr + size;
+	return TRUE;
+}
+
+#define MAX_TYPEREF_NESTING 64
+
+static gboolean
+typeref_is_known_missing (MonoImage *image, guint32 token)
+{
+	/* Broken metadata can have a cycle */
+	for (int depth = 0; depth < MAX_TYPEREF_NESTING && mono_metadata_token_table (token) == MONO_TABLE_TYPEREF; depth++) {
+		guint32 index = mono_metadata_token_index (token);
+		if (!index || index > mono_table_info_get_rows (&image->tables [MONO_TABLE_TYPEREF]))
+			return FALSE;
+		guint32 scope = mono_metadata_decode_table_row_col (image, MONO_TABLE_TYPEREF, index - 1, MONO_TYPEREF_SCOPE);
+		index = scope >> MONO_RESOLUTION_SCOPE_BITS;
+		switch (scope & MONO_RESOLUTION_SCOPE_MASK) {
+		case MONO_RESOLUTION_SCOPE_ASSEMBLYREF:
+			return index && index <= image->nreferences && image->references && image->references [index - 1] == REFERENCE_MISSING;
+		case MONO_RESOLUTION_SCOPE_TYPEREF:
+			token = MONO_TOKEN_TYPE_REF | index;
+			break;
+		default:
+			return FALSE;
+		}
+	}
+	return FALSE;
+}
+
+/* Move to the next type. Returns TRUE if an assembly of this type is already known to be missing. */
+static gboolean
+raw_type_is_known_missing (RawSignature *sig)
+{
+	gboolean missing = FALSE;
+	guint32 count;
+
+	if (sig->ptr >= sig->end)
+		return FALSE;
+
+	switch ((guint8)*sig->ptr++) {
+	case MONO_TYPE_CMOD_REQD:
+	case MONO_TYPE_CMOD_OPT:
+		missing = typeref_is_known_missing (sig->image, mono_metadata_parse_typedef_or_ref (sig->image, sig->ptr, &sig->ptr));
+		return raw_type_is_known_missing (sig) || missing;
+	case MONO_TYPE_CLASS:
+	case MONO_TYPE_VALUETYPE:
+		return typeref_is_known_missing (sig->image, mono_metadata_parse_typedef_or_ref (sig->image, sig->ptr, &sig->ptr));
+	case MONO_TYPE_BYREF:
+	case MONO_TYPE_PTR:
+	case MONO_TYPE_SZARRAY:
+	case MONO_TYPE_PINNED:
+	case MONO_TYPE_SENTINEL:
+		return raw_type_is_known_missing (sig);
+	case MONO_TYPE_VAR:
+	case MONO_TYPE_MVAR:
+		mono_metadata_decode_value (sig->ptr, &sig->ptr);
+		return FALSE;
+	case MONO_TYPE_ARRAY:
+		missing = raw_type_is_known_missing (sig);
+		mono_metadata_decode_value (sig->ptr, &sig->ptr);
+		/* sizes, then lower bounds */
+		for (int i = 0; i < 2; i++) {
+			count = mono_metadata_decode_value (sig->ptr, &sig->ptr);
+			while (count-- && sig->ptr < sig->end)
+				mono_metadata_decode_value (sig->ptr, &sig->ptr);
+		}
+		return missing;
+	case MONO_TYPE_GENERICINST:
+		sig->ptr++;
+		missing = typeref_is_known_missing (sig->image, mono_metadata_parse_typedef_or_ref (sig->image, sig->ptr, &sig->ptr));
+		count = mono_metadata_decode_value (sig->ptr, &sig->ptr);
+		while (count-- && sig->ptr < sig->end)
+			missing |= raw_type_is_known_missing (sig);
+		return missing;
+	case MONO_TYPE_FNPTR:
+		return raw_method_is_known_missing (sig);
+	default:
+		return FALSE;
+	}
+}
+
+static gboolean
+raw_method_is_known_missing (RawSignature *sig)
+{
+	gboolean missing = FALSE;
+	guint8 convention = (guint8)*sig->ptr++;
+
+	if (convention & 0x10) /* generic parameters */
+		mono_metadata_decode_value (sig->ptr, &sig->ptr);
+	guint32 count = mono_metadata_decode_value (sig->ptr, &sig->ptr);
+	/* the return type is first */
+	for (guint32 i = 0; i <= count && sig->ptr < sig->end; i++)
+		missing |= raw_type_is_known_missing (sig);
+	return missing;
+}
+
+static gboolean
+image_has_missing_reference (MonoImage *image)
+{
+	if (image_is_dynamic (image) || !image->references)
+		return FALSE;
+	for (int i = 0; i < image->nreferences; i++) {
+		if (image->references [i] == REFERENCE_MISSING)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/*
+ * mono_class_try_get_method_signature:
+ *
+ *   Return the signature of METHOD, or NULL if one of its types is missing. AssemblyResolve is not raised
+ * again if the assembly is already known to be missing: .NET Framework does not need the type here.
+ */
+MonoMethodSignature*
+mono_class_try_get_method_signature (MonoMethod *method)
+{
+	ERROR_DECL (error);
+	RawSignature raw;
+
+	if (G_LIKELY (method->signature))
+		return method->signature;
+	if (G_UNLIKELY (image_has_missing_reference (m_class_get_image (method->klass))) &&
+	    raw_signature_init (&raw, method) && raw_method_is_known_missing (&raw))
+		return NULL;
+
+	MonoMethodSignature *sig = mono_method_signature_checked (method, error);
+	mono_error_cleanup (error);
+	return sig;
+}
+
+/* The caller frees the type */
+static MonoType*
+raw_signature_load_type (RawSignature *sig, const char **end)
+{
+	ERROR_DECL (error);
+	MonoType *result = NULL;
+	RawSignature copy = *sig;
+
+	if (raw_type_is_known_missing (&copy))
+		return NULL;
+	MonoType *type = mono_metadata_parse_type_checked (sig->image, sig->container, 0, FALSE, sig->ptr, end, error);
+	if (type)
+		result = mono_class_inflate_generic_type_checked (type, sig->context, error);
+	mono_error_cleanup (error);
+	return result;
+}
+
+static gboolean
+raw_value_equal (RawSignature *s1, RawSignature *s2, guint32 *value)
+{
+	if (s1->ptr >= s1->end || s2->ptr >= s2->end)
+		return FALSE;
+	*value = mono_metadata_decode_value (s1->ptr, &s1->ptr);
+	return *value == mono_metadata_decode_value (s2->ptr, &s2->ptr);
+}
+
+static gboolean
+typerefs_have_same_name (MonoImage *image, guint32 token1, guint32 token2)
+{
+	guint32 row1 [MONO_TYPEREF_SIZE], row2 [MONO_TYPEREF_SIZE];
+	MonoTableInfo *table = &image->tables [MONO_TABLE_TYPEREF];
+
+	if (mono_metadata_token_table (token1) != MONO_TABLE_TYPEREF || mono_metadata_token_table (token2) != MONO_TABLE_TYPEREF)
+		return FALSE;
+
+	guint32 index1 = mono_metadata_token_index (token1), index2 = mono_metadata_token_index (token2);
+	for (int depth = 0; depth < MAX_TYPEREF_NESTING; depth++) {
+		if (index1 == index2)
+			return TRUE;
+		if (!index1 || !index2 || index1 > mono_table_info_get_rows (table) || index2 > mono_table_info_get_rows (table))
+			return FALSE;
+		mono_metadata_decode_row (table, index1 - 1, row1, MONO_TYPEREF_SIZE);
+		mono_metadata_decode_row (table, index2 - 1, row2, MONO_TYPEREF_SIZE);
+		if (strcmp (mono_metadata_string_heap (image, row1 [MONO_TYPEREF_NAME]), mono_metadata_string_heap (image, row2 [MONO_TYPEREF_NAME])) ||
+		    strcmp (mono_metadata_string_heap (image, row1 [MONO_TYPEREF_NAMESPACE]), mono_metadata_string_heap (image, row2 [MONO_TYPEREF_NAMESPACE])))
+			return FALSE;
+
+		gboolean nested1 = (row1 [MONO_TYPEREF_SCOPE] & MONO_RESOLUTION_SCOPE_MASK) == MONO_RESOLUTION_SCOPE_TYPEREF;
+		gboolean nested2 = (row2 [MONO_TYPEREF_SCOPE] & MONO_RESOLUTION_SCOPE_MASK) == MONO_RESOLUTION_SCOPE_TYPEREF;
+		if (nested1 != nested2)
+			return FALSE;
+		if (!nested1)
+			return TRUE;
+		/* compare the enclosing types */
+		index1 = row1 [MONO_TYPEREF_SCOPE] >> MONO_RESOLUTION_SCOPE_BITS;
+		index2 = row2 [MONO_TYPEREF_SCOPE] >> MONO_RESOLUTION_SCOPE_BITS;
+	}
+	return FALSE;
+}
+
+static gboolean
+raw_token_equal (RawSignature *s1, RawSignature *s2)
+{
+	guint32 t1 = mono_metadata_parse_typedef_or_ref (s1->image, s1->ptr, &s1->ptr);
+	guint32 t2 = mono_metadata_parse_typedef_or_ref (s2->image, s2->ptr, &s2->ptr);
+	if (s1->image == s2->image && (t1 == t2 || !typerefs_have_same_name (s1->image, t1, t2)))
+		return t1 == t2;
+	/* The types are needed to compare tokens of two images, or two references with the same name */
+	s1->failed = TRUE;
+	return FALSE;
+}
+
+static gboolean
+raw_method_equal (RawSignature *s1, RawSignature *s2);
+
+/* Compare a type and move to the next one */
+static gboolean
+raw_type_equal (RawSignature *s1, RawSignature *s2)
+{
+	const char *end1, *end2;
+	guint32 value, count;
+	gboolean result;
+
+	if (s1->ptr >= s1->end || s2->ptr >= s2->end)
+		return FALSE;
+
+	/* Comparing loaded types also loads their modifiers, which can be missing */
+	if (*s1->ptr == MONO_TYPE_CMOD_REQD || *s1->ptr == MONO_TYPE_CMOD_OPT)
+		return *s1->ptr++ == *s2->ptr++ && raw_token_equal (s1, s2) && raw_type_equal (s1, s2);
+
+	MonoType *t1 = raw_signature_load_type (s1, &end1);
+	MonoType *t2 = raw_signature_load_type (s2, &end2);
+	if (t1 && t2) {
+		result = mono_metadata_type_equal_full (t1, t2, TRUE);
+		s1->ptr = end1;
+		s2->ptr = end2;
+	}
+	gboolean loaded = t1 && t2;
+	if (t1)
+		mono_metadata_free_type (t1);
+	if (t2)
+		mono_metadata_free_type (t2);
+	if (loaded)
+		return result;
+
+	guint8 kind = (guint8)*s1->ptr++;
+	if (kind != (guint8)*s2->ptr++)
+		return FALSE;
+
+	switch (kind) {
+	case MONO_TYPE_CLASS:
+	case MONO_TYPE_VALUETYPE:
+		return raw_token_equal (s1, s2);
+	case MONO_TYPE_BYREF:
+	case MONO_TYPE_PTR:
+	case MONO_TYPE_SZARRAY:
+		return raw_type_equal (s1, s2);
+	case MONO_TYPE_ARRAY:
+		if (!raw_type_equal (s1, s2) || !raw_value_equal (s1, s2, &value))
+			return FALSE;
+		/* sizes, then lower bounds */
+		for (int i = 0; i < 2; i++) {
+			if (!raw_value_equal (s1, s2, &count))
+				return FALSE;
+			while (count--) {
+				if (!raw_value_equal (s1, s2, &value))
+					return FALSE;
+			}
+		}
+		return TRUE;
+	case MONO_TYPE_GENERICINST:
+		if (*s1->ptr++ != *s2->ptr++ || !raw_token_equal (s1, s2) || !raw_value_equal (s1, s2, &count))
+			return FALSE;
+		while (count--) {
+			if (!raw_type_equal (s1, s2))
+				return FALSE;
+		}
+		return TRUE;
+	case MONO_TYPE_FNPTR:
+		return raw_method_equal (s1, s2);
+	default:
+		return FALSE;
+	}
+}
+
+static gboolean
+raw_method_equal (RawSignature *s1, RawSignature *s2)
+{
+	guint32 count;
+	guint8 convention = (guint8)*s1->ptr++;
+
+	if (convention != (guint8)*s2->ptr++)
+		return FALSE;
+	if ((convention & 0x10) && !raw_value_equal (s1, s2, &count)) /* generic parameters */
+		return FALSE;
+	if (!raw_value_equal (s1, s2, &count))
+		return FALSE;
+	/* the return type is first */
+	for (guint32 i = 0; i <= count; i++) {
+		if (!raw_type_equal (s1, s2))
+			return FALSE;
+	}
+	return TRUE;
+}
+
+/*
+ * .NET Framework refuses a class if a type of a virtual method is a value type whose assembly is missing.
+ * It accepts a value type which is not in its assembly, reference types, and any missing type behind a
+ * reference, a pointer, an array or a generic type.
+ */
+static gboolean
+can_ignore_missing_types (MonoMethod *method)
+{
+	RawSignature s1, s2;
+	guint32 count;
+	gboolean has_missing_type = FALSE;
+
+	if (!raw_signature_init (&s1, method))
+		return FALSE;
+
+	guint8 convention = (guint8)*s1.ptr++;
+	if (convention & 0x10) /* generic parameters */
+		mono_metadata_decode_value (s1.ptr, &s1.ptr);
+	count = mono_metadata_decode_value (s1.ptr, &s1.ptr);
+
+	/* the return type is first */
+	for (guint32 i = 0; i <= count; i++) {
+		if (s1.ptr >= s1.end)
+			return FALSE;
+
+		const char *first = s1.ptr;
+		while (*s1.ptr == MONO_TYPE_CMOD_REQD || *s1.ptr == MONO_TYPE_CMOD_OPT) {
+			s1.ptr++;
+			mono_metadata_parse_typedef_or_ref (s1.image, s1.ptr, &s1.ptr);
+		}
+		gboolean is_value_type = *s1.ptr == MONO_TYPE_VALUETYPE;
+		s1.ptr = first;
+		s2 = s1;
+		if (raw_type_is_known_missing (&s2) && !is_value_type) {
+			has_missing_type = TRUE;
+		} else {
+			ERROR_DECL (error);
+			const char *end;
+			MonoType *type = mono_metadata_parse_type_checked (s1.image, s1.container, 0, FALSE, first, &end, error);
+			gboolean missing_assembly = !type && mono_error_get_error_code (error) != MONO_ERROR_TYPE_LOAD;
+			mono_error_cleanup (error);
+			if (!type)
+				has_missing_type = TRUE;
+			if (is_value_type && missing_assembly)
+				return FALSE;
+		}
+		/* compare the type with itself to check it and move to the next one */
+		s2 = s1;
+		if (!raw_type_equal (&s1, &s2))
+			return FALSE;
+	}
+	return has_missing_type;
+}
+
+static void
+set_signature_failure (MonoClass *klass)
+{
+	mono_class_set_type_load_failure (klass, "Could not resolve the signature of a virtual method");
+}
+
+static gboolean
+check_virtual_method_signature (MonoClass *klass, MonoMethod *method)
+{
+	if (G_LIKELY (mono_class_try_get_method_signature (method) || can_ignore_missing_types (method)))
+		return TRUE;
+	/* A handler of AssemblyResolve could find the value types */
+	ERROR_DECL (error);
+	MonoMethodSignature *sig = mono_method_signature_checked (method, error);
+	mono_error_cleanup (error);
+	if (sig)
+		return TRUE;
+	set_signature_failure (klass);
+	return FALSE;
+}
+
+/*
+ * Compare the signatures of two methods, even if they have types which can't be loaded.
+ * FAILED is set if the types are needed for that.
+ */
+gboolean
+mono_class_method_signature_equal (MonoMethod *m1, MonoMethod *m2, gboolean *failed)
+{
+	*failed = FALSE;
+	MonoMethodSignature *sig1 = mono_class_try_get_method_signature (m1);
+	MonoMethodSignature *sig2 = mono_class_try_get_method_signature (m2);
+	if (G_LIKELY (sig1 && sig2))
+		return mono_metadata_signature_equal (sig1, sig2);
+
+	RawSignature s1, s2;
+	if (!raw_signature_init (&s1, m1) || !raw_signature_init (&s2, m2)) {
+		*failed = TRUE;
+		return FALSE;
+	}
+	gboolean result = raw_method_equal (&s1, &s2);
+	if (s1.failed) {
+		/* The types are needed: a handler of AssemblyResolve can find them now */
+		ERROR_DECL (error);
+		sig1 = mono_method_signature_checked (m1, error);
+		mono_error_cleanup (error);
+		error_init_reuse (error);
+		sig2 = sig1 ? mono_method_signature_checked (m2, error) : NULL;
+		mono_error_cleanup (error);
+		if (sig1 && sig2)
+			return mono_metadata_signature_equal (sig1, sig2);
+		*failed = TRUE;
+	}
+	return result;
+}
+
+static gboolean
+virtual_method_signature_equal (MonoClass *klass, MonoMethod *m1, MonoMethod *m2)
+{
+	gboolean failed;
+	gboolean result = mono_class_method_signature_equal (m1, m2, &failed);
+	if (failed)
+		set_signature_failure (klass);
+	return result;
+}
+
+static gboolean
+check_virtual_method_signature_once (MonoClass *klass, MonoMethod *method, GHashTable **checked_methods)
+{
+	if (G_LIKELY (method->signature) || (*checked_methods && g_hash_table_lookup (*checked_methods, method)))
+		return TRUE;
+	if (!check_virtual_method_signature (klass, method))
+		return FALSE;
+	if (!method->signature) {
+		if (!*checked_methods)
+			*checked_methods = g_hash_table_new (mono_aligned_addr_hash, NULL);
+		g_hash_table_insert (*checked_methods, method, method);
+	}
+	return TRUE;
+}
+
 static gboolean
 check_interface_method_override (MonoClass *klass, MonoMethod *im, MonoMethod *cm, gboolean require_newslot, gboolean interface_is_explicitly_implemented_by_class, gboolean slot_is_empty)
 {
-	MonoMethodSignature *cmsig, *imsig;
 	if (strcmp (im->name, cm->name) == 0) {
 		if (! (cm->flags & METHOD_ATTRIBUTE_PUBLIC)) {
 			TRACE_INTERFACE_VTABLE (printf ("[PUBLIC CHECK FAILED]"));
@@ -469,14 +941,9 @@ check_interface_method_override (MonoClass *klass, MonoMethod *im, MonoMethod *c
 				TRACE_INTERFACE_VTABLE (printf ("[FULL SLOT REFUSED]"));
 			}
 		}
-		cmsig = mono_method_signature_internal (cm);
-		imsig = mono_method_signature_internal (im);
-		if (!cmsig || !imsig) {
-			mono_class_set_type_load_failure (klass, "Could not resolve the signature of a virtual method");
+		if (! check_virtual_method_signature (klass, cm) || ! check_virtual_method_signature (klass, im))
 			return FALSE;
-		}
-
-		if (! mono_metadata_signature_equal (cmsig, imsig)) {
+		if (! virtual_method_signature_equal (klass, cm, im)) {
 			TRACE_INTERFACE_VTABLE (printf ("[SIGNATURE CHECK FAILED  "));
 			TRACE_INTERFACE_VTABLE (print_method_signatures (im, cm));
 			TRACE_INTERFACE_VTABLE (printf ("]"));
@@ -511,21 +978,16 @@ check_interface_method_override (MonoClass *klass, MonoMethod *im, MonoMethod *c
 			TRACE_INTERFACE_VTABLE (printf ("[RANK CHECK FAILED]"));
 			return FALSE;
 		}
-		cmsig = mono_method_signature_internal (cm);
-		imsig = mono_method_signature_internal (im);
-		if (!cmsig || !imsig) {
-			mono_class_set_type_load_failure (klass, "Could not resolve the signature of a virtual method");
+		if (mono_class_get_image (ic) != mono_defaults.corlib) {
+			TRACE_INTERFACE_VTABLE (printf ("[INTERFACE CORLIB CHECK FAILED]"));
 			return FALSE;
 		}
-
-		if (! mono_metadata_signature_equal (cmsig, imsig)) {
+		if (! check_virtual_method_signature (klass, cm) || ! check_virtual_method_signature (klass, im))
+			return FALSE;
+		if (! virtual_method_signature_equal (klass, cm, im)) {
 			TRACE_INTERFACE_VTABLE (printf ("[(INJECTED) SIGNATURE CHECK FAILED  "));
 			TRACE_INTERFACE_VTABLE (print_method_signatures (im, cm));
 			TRACE_INTERFACE_VTABLE (printf ("]"));
-			return FALSE;
-		}
-		if (mono_class_get_image (ic) != mono_defaults.corlib) {
-			TRACE_INTERFACE_VTABLE (printf ("[INTERFACE CORLIB CHECK FAILED]"));
 			return FALSE;
 		}
 		if ((ic_name_space == NULL) || (strcmp (ic_name_space, "System.Collections.Generic") != 0)) {
@@ -1451,11 +1913,14 @@ is_ok_for_covariant_ret (MonoType *type_impl, MonoType *type_decl)
 static gboolean
 signature_is_subsumed (MonoMethod *impl_method, MonoMethod *decl_method, MonoError *error)
 {
-	MonoMethodSignature *impl_sig = mono_method_signature_internal (impl_method);
-	MonoMethodSignature *decl_sig = mono_method_signature_internal (decl_method);
-
-	if (mono_metadata_signature_equal (impl_sig, decl_sig))
+	gboolean failed;
+	if (mono_class_method_signature_equal (impl_method, decl_method, &failed))
 		return TRUE;
+
+	MonoMethodSignature *impl_sig = mono_method_signature_checked (impl_method, error);
+	return_val_if_nok (error, FALSE);
+	MonoMethodSignature *decl_sig = mono_method_signature_checked (decl_method, error);
+	return_val_if_nok (error, FALSE);
 
 	if (!mono_metadata_signature_equal_no_ret (impl_sig, decl_sig))
 		return FALSE;
@@ -1639,6 +2104,7 @@ mono_class_setup_vtable_general (MonoClass *klass, MonoMethod **overrides, int o
 	GHashTable *override_map = NULL;
 	GHashTable *override_class_map = NULL;
 	GHashTable *conflict_map = NULL;
+	GHashTable *checked_methods = NULL;
 	MonoMethod *cm;
 #if (DEBUG_INTERFACE_VTABLE_CODE|TRACE_INTERFACE_VTABLE_CODE)
 	int first_non_interface_slot;
@@ -1892,16 +2358,12 @@ mono_class_setup_vtable_general (MonoClass *klass, MonoMethod **overrides, int o
 
 				k_iter = NULL;
 				while ((m1 = mono_class_get_virtual_methods (k, &k_iter))) {
-					MonoMethodSignature *cmsig, *m1sig;
-
-					cmsig = mono_method_signature_internal (cm);
-					m1sig = mono_method_signature_internal (m1);
-
-					if (!cmsig || !m1sig) /* FIXME proper error message, use signature_checked? */
+					if (!check_virtual_method_signature_once (klass, cm, &checked_methods) ||
+					    !check_virtual_method_signature_once (klass, m1, &checked_methods))
 						goto fail;
 
 					if (!strcmp(cm->name, m1->name) && 
-					    mono_metadata_signature_equal (cmsig, m1sig)) {
+					    virtual_method_signature_equal (klass, cm, m1)) {
 
 						if (mono_security_core_clr_enabled ())
 							mono_security_core_clr_check_override (klass, cm, m1);
@@ -1937,7 +2399,7 @@ mono_class_setup_vtable_general (MonoClass *klass, MonoMethod **overrides, int o
 						break;
 					}
 				}
-				if (mono_class_has_failure (k))
+				if (mono_class_has_failure (k) || mono_class_has_failure (klass))
 					goto fail;
 				
 				if (slot >= 0) 
@@ -2006,7 +2468,7 @@ mono_class_setup_vtable_general (MonoClass *klass, MonoMethod **overrides, int o
 			/* If the previous impl in the slot had the covariant signature bit set, or if the signature of the proposed impl doesn't match the signature of the previous impl, check for covariance */
 			if (prev_impl != NULL &&
 			    (mono_method_get_is_covariant_override_impl (prev_impl) ||
-			     !mono_metadata_signature_equal (mono_method_signature_internal (impl), mono_method_signature_internal (prev_impl)))) {
+			     !virtual_method_signature_equal (klass, impl, prev_impl))) {
 				mono_method_set_is_covariant_override_impl (impl);
 			}
 
@@ -2073,6 +2535,9 @@ mono_class_setup_vtable_general (MonoClass *klass, MonoMethod **overrides, int o
 		handle_dim_conflicts (vtable, klass, conflict_map);
 		g_hash_table_destroy (conflict_map);
 	}
+
+	if (checked_methods)
+		g_hash_table_destroy (checked_methods);
 
 	g_slist_free (virt_methods);
 	virt_methods = NULL;
@@ -2150,6 +2615,8 @@ fail:
 	g_free (vtable);
 	if (override_map)
 		g_hash_table_destroy (override_map);
+	if (checked_methods)
+		g_hash_table_destroy (checked_methods);
 	if (virt_methods)
 		g_slist_free (virt_methods);
 	}

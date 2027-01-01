@@ -698,7 +698,7 @@ field_object_construct (MonoDomain *domain, MonoClass *klass, MonoClassField *fi
 	goto_if_nok (error, fail);
 	MONO_HANDLE_SET (res, name, name);
 
-	if (field->type) {
+	if (field->type && !mono_field_type_is_missing (field)) {
 		MonoReflectionTypeHandle rt = mono_type_get_object_handle (domain, field->type, error);
 		goto_if_nok (error, fail);
 
@@ -2624,7 +2624,8 @@ reflection_bind_generic_method_parameters (MonoMethod *method, MonoArrayHandle t
 	if (method->is_inflated)
 		method = ((MonoMethodInflated *) method)->declaring;
 
-	int count = mono_method_signature_internal (method)->generic_param_count;
+	MonoGenericContainer *container = mono_method_get_generic_container (method);
+	int count = container && container->is_method ? container->type_argc : 0;
 	if (count != mono_array_handle_length (types)) {
 		mono_error_set_argument (error, "typeArguments", "Incorrect number of generic arguments");
 		return NULL;

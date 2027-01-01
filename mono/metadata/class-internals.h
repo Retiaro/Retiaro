@@ -184,6 +184,7 @@ typedef struct {
 	guint32 num_fields;
 	MonoMethod *ptr_to_str;
 	MonoMethod *str_to_ptr;
+	gboolean has_missing_types; /* see mono_field_type_is_missing (), includes the parent and the nested structures */
 	MonoMarshalField fields [MONO_ZERO_LEN_ARRAY];
 } MonoMarshalType;
 
@@ -1530,6 +1531,20 @@ mono_class_get_default_finalize_method (void);
 
 void
 mono_field_resolve_type (MonoClassField *field, MonoError *error);
+
+gboolean
+mono_field_set_type_missing (MonoClassField *field);
+
+/*
+ * TRUE if the type of FIELD could not be loaded. The class is usable anyway: FIELD->type is then
+ * a stand-in, object or native int, with the same size and the same GC behavior as the real type.
+ * Code which needs the real type must call mono_field_get_type_checked ().
+ */
+static inline gboolean
+mono_field_type_is_missing (MonoClassField *field)
+{
+	return field->type && field->type->missing;
+}
 
 gboolean
 mono_type_has_exceptions (MonoType *type);

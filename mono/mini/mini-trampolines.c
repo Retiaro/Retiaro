@@ -883,7 +883,24 @@ mono_generic_virtual_remoting_trampoline (host_mgreg_t *regs, guint8 *code, Mono
 
 	UnlockedIncrement (&trampoline_calls);
 
-	g_assert (m->is_generic);
+	if (!mono_method_signature_checked (m, error)) {
+		mono_error_set_pending_exception (error);
+		return NULL;
+	}
+
+	if (!m->is_generic) {
+		m = mono_marshal_get_remoting_invoke_with_check (m, error);
+		if (!is_ok (error)) {
+			mono_error_set_pending_exception (error);
+			return NULL;
+		}
+		addr = mono_jit_compile_method (m, error);
+		if (!is_ok (error)) {
+			mono_error_set_pending_exception (error);
+			return NULL;
+		}
+		return addr;
+	}
 
 	if (m->is_inflated)
 		declaring = mono_method_get_declaring_generic_method (m);

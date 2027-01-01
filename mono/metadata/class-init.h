@@ -67,6 +67,12 @@ mono_class_layout_fields (MonoClass *klass, int base_instance_size, int packing_
 void
 mono_class_setup_interface_offsets (MonoClass *klass);
 
+gboolean
+mono_class_method_signature_equal (MonoMethod *m1, MonoMethod *m2, gboolean *failed);
+
+MonoMethodSignature*
+mono_class_try_get_method_signature (MonoMethod *method);
+
 void
 mono_class_setup_vtable (MonoClass *klass);
 

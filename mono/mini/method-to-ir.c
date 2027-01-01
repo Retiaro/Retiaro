@@ -7642,7 +7642,8 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 
 			mini_profiler_emit_tail_call (cfg, cmethod);
 
-			fsig = mono_method_signature_internal (cmethod);
+			fsig = mono_method_signature_checked (cmethod, cfg->error);
+			CHECK_CFG_ERROR;
 			n = fsig->param_count + fsig->hasthis;
 			if (fsig->param_count != sig->param_count || fsig->hasthis != sig->hasthis || !is_same_return (cfg, sig->ret, fsig->ret))
 				UNVERIFIED;
@@ -8014,9 +8015,8 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 				if (!mono_class_init_internal (cmethod->klass))
 					TYPE_LOAD_ERROR (cmethod->klass);
 
-			fsig = mono_method_signature_internal (cmethod);
-			if (!fsig)
-				LOAD_ERROR;
+			fsig = mono_method_signature_checked (cmethod, cfg->error);
+			CHECK_CFG_ERROR;
 			if (cmethod->iflags & METHOD_IMPL_ATTRIBUTE_INTERNAL_CALL &&
 				mini_class_is_system_array (cmethod->klass)) {
 				array_rank = m_class_get_rank (cmethod->klass);
@@ -10127,6 +10127,11 @@ calli_end:
 			*/
 
 			ftype = mono_field_get_type_internal (field);
+			if (G_UNLIKELY (mono_field_type_is_missing (field))) {
+				/* The class can be used without this type, but not the field. */
+				ftype = mono_field_get_type_checked (field, cfg->error);
+				CHECK_CFG_ERROR;
+			}
 			if (!is_instance && !(ftype->attrs & FIELD_ATTRIBUTE_STATIC))
 				UNVERIFIED;
 
@@ -11909,6 +11914,8 @@ mono_ldptr:
 
 			cmethod = mini_get_method (cfg, method, n, NULL, generic_context);
 			CHECK_CFG_ERROR;
+			mono_method_signature_checked (cmethod, cfg->error);
+			CHECK_CFG_ERROR;
 
 			mono_class_init_internal (cmethod->klass);
 
@@ -12024,6 +12031,8 @@ mono_ldptr:
 
 			MONO_EMIT_NEW_IMPLICIT_EXCEPTION (cfg);
 			cmethod = mini_get_method (cfg, method, n, NULL, generic_context);
+			CHECK_CFG_ERROR;
+			mono_method_signature_checked (cmethod, cfg->error);
 			CHECK_CFG_ERROR;
 			if (cfg->gshared && cmethod->is_generic && has_checked_type_params (method))
 				UNVERIFIED;

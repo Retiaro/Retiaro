@@ -35,6 +35,7 @@ struct _MonoType {
 	unsigned int has_cmods : 1;  
 	unsigned int byref    : 1;
 	unsigned int pinned   : 1;  /* valid when included in a local var signature */
+	unsigned int missing  : 1;  /* only in MonoClassField:type, see mono_field_type_is_missing () */
 };
 
 typedef struct {

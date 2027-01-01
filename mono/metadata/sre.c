@@ -2051,7 +2051,11 @@ get_field_name_and_type (MonoObject *field, char **name, MonoType **type, MonoEr
 	} else {
 		MonoReflectionField *f = (MonoReflectionField *)field;
 		*name = g_strdup (mono_field_get_name (f->field));
-		*type = f->field->type;
+		*type = mono_field_get_type_checked (f->field, error);
+		if (!is_ok (error)) {
+			g_free (*name);
+			*name = NULL;
+		}
 	}
 }
 
