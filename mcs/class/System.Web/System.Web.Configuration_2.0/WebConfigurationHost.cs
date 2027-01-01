@@ -75,9 +75,16 @@ namespace System.Web.Configuration
 
 		internal static string GetConfigPathInApplication (string virtualPath)
 		{
-			string configPath = GetConfigPath (virtualPath);
+			string configPath = GetConfigPath (virtualPath == null ? null : virtualPath.TrimEnd ());
 			string application = TrimVirtualPath (HttpRuntime.AppDomainAppVirtualPath);
 			return IsAtOrUnder (GetVirtualPath (configPath), application) ? configPath : GetConfigPath (application);
+		}
+
+		internal static string GetPathInApplication (string virtualPath)
+		{
+			string path = GetVirtualPath (GetConfigPath (virtualPath));
+			string application = TrimVirtualPath (HttpRuntime.AppDomainAppVirtualPath);
+			return IsAtOrUnder (path, application) ? path.Substring (application.Length).TrimStart ('/') : String.Empty;
 		}
 
 		static string GetVirtualPath (string configPath)
@@ -210,7 +217,8 @@ namespace System.Web.Configuration
 			if (path == null || IsAboveApplication (configPath) || path.Length == appVirtualPath.Length)
 				return true;
 			string file = GetStreamName (configPath);
-			return file != null && Directory.Exists (Path.GetDirectoryName (file));
+			string directory = file == null ? null : Path.GetDirectoryName (file);
+			return Directory.Exists (directory) && (designTime || !FileUtils.IsOtherName (path, directory));
 		}
 
 		public override bool IsDefinitionAllowed (string configPath, ConfigurationAllowDefinition allowDefinition,

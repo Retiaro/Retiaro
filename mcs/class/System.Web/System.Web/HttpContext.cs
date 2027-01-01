@@ -603,7 +603,7 @@ namespace System.Web
 			if (!VirtualPathUtility.IsValidVirtualPath (filePath))
 				throw new HttpException ("'" + HttpUtility.HtmlEncode (filePath) + "' is not a valid virtual path.");
 
-			filePath = VirtualPathUtility.Canonize (filePath);
+			filePath = VirtualPathUtility.Canonize (filePath.TrimEnd ());
 			bool pathRelative = VirtualPathUtility.IsAppRelative (filePath);
 			bool pathAbsolute = pathRelative ? false : VirtualPathUtility.IsAbsolute (filePath);
 			HttpRequest req = Request;
@@ -619,6 +619,7 @@ namespace System.Web
 			if (!StrUtils.StartsWith (filePath, HttpRuntime.AppDomainAppVirtualPath))
 				throw new HttpException (404, "The virtual path '" + HttpUtility.HtmlEncode (filePath) + "' maps to another application.", filePath);
 
+			req.CheckFilePath (filePath);
 			req.SetCurrentExePath (filePath);
 			req.SetFilePath (filePath);
 

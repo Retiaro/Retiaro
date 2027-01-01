@@ -34,6 +34,9 @@ using System;
 using System.Configuration;
 using _Configuration = System.Configuration.Configuration;
 using System.IO;
+using System.Threading;
+using System.Text;
+using System.Runtime.InteropServices;
 using System.Web.Configuration;
 using System.Web.Hosting;
 using System.Web;
@@ -281,6 +284,185 @@ namespace MonoTests.System.Web.Configuration {
 			} finally {
 				host.Stop ();
 			}
+		}
+
+		const string Session = "/app/(aaaaaaaaaaaaaaaaaaaaaaaa)/";
+
+		class StatusRequest : SimpleWorkerRequest
+		{
+			readonly string path;
+			readonly string pathInfo;
+			public int Status;
+			public readonly ManualResetEvent Done = new ManualResetEvent (false);
+
+			public StatusRequest (string path, string pathInfo, string query)
+				: base ("a", query, new StringWriter ())
+			{
+				this.path = path;
+				this.pathInfo = pathInfo;
+			}
+
+			public override string GetUriPath () { return path + pathInfo; }
+			public override string GetFilePath () { return path; }
+			public override string GetRawUrl () { return path + pathInfo; }
+			public override string GetPathInfo () { return pathInfo; }
+			public override string MapPath (string path) { return base.MapPath (path.Replace ("/app/linked", "/app/v1.2")); }
+			public override void SendStatus (int statusCode, string statusDescription) { Status = statusCode; }
+			public override void EndOfRequest () { Done.Set (); }
+		}
+
+		public class AnyHandler : IHttpHandler
+		{
+			public bool IsReusable {
+				get { return true; }
+			}
+
+			public void ProcessRequest (HttpContext context)
+			{
+				string path = context.Request.QueryString ["rewrite"];
+				if (path != null)
+					context.RewritePath (path);
+				path = context.Request.QueryString ["execute"];
+				if (path != null)
+					context.Server.Execute (path);
+			}
+		}
+
+		public class StatusHost : MarshalByRefObject
+		{
+			public int GetStatus (string path, string query = "", string pathInfo = "")
+			{
+				var request = new StatusRequest (path, pathInfo, query);
+				HttpRuntime.ProcessRequest (request);
+				Assert.IsTrue (request.Done.WaitOne (30000), path);
+				return request.Status;
+			}
+
+			public int GetSectionStatus (string path)
+			{
+				try {
+					WebConfigurationManager.GetSection ("system.web/authorization", path);
+					return 200;
+				} catch (HttpException e) {
+					return e.GetHttpCode ();
+				}
+			}
+
+			public void Stop ()
+			{
+				HttpRuntime.UnloadAppDomain ();
+			}
+		}
+
+		[DllImport ("kernel32.dll", CharSet = CharSet.Unicode)]
+		static extern int GetShortPathName (string path, StringBuilder shortPath, int size);
+
+		static string GetShortName (string path)
+		{
+			var buffer = new StringBuilder (1000);
+			GetShortPathName (path, buffer, buffer.Capacity);
+			return Path.GetFileName (buffer.ToString ());
+		}
+
+		static void CheckOtherNames (bool relaxed, Action<StatusHost, string> check)
+		{
+			if (Path.DirectorySeparatorChar != '\\')
+				Assert.Ignore ("File names have no other form on this system.");
+
+			string directory = Path.Combine (Path.GetTempPath (), Guid.NewGuid ().ToString ("N"));
+			string bin = Path.Combine (directory, "bin");
+			Directory.CreateDirectory (bin);
+			foreach (string file in Directory.GetFiles (Path.GetDirectoryName (typeof (StatusHost).Assembly.Location), "*.dll"))
+				File.Copy (file, Path.Combine (bin, Path.GetFileName (file)));
+			foreach (string name in new string [] { "admin", "a folder with a long name", "v1.2", "v1.2\\sub", ".net", "a..b", "x~y", "\u00e9t\u00e9" }) {
+				Directory.CreateDirectory (Path.Combine (directory, name));
+				File.WriteAllText (Path.Combine (directory, name, "a.txt"), "a");
+			}
+			File.WriteAllText (Path.Combine (directory, "web.config"), "<configuration><system.web><authentication mode=\"None\"/><httpRuntime relaxedUrlToFileSystemMapping=\"" + (relaxed ? "true" : "false")
+				+ "\"/><httpHandlers><add verb=\"*\" path=\"*.txt\" type=\"System.Web.StaticFileHandler\"/><add verb=\"*\" path=\"*.any\" type=\"" + typeof (AnyHandler).AssemblyQualifiedName
+				+ "\"/></httpHandlers></system.web><location path=\"admin\"><system.web><authorization><deny users=\"*\"/></authorization></system.web></location></configuration>");
+
+			Directory.CreateDirectory (Path.Combine (directory, "errors"));
+			File.WriteAllText (Path.Combine (directory, "errors", "web.config"), "<configuration><system.web><customErrors mode=\"On\" defaultRedirect=\"~/error.any\"/></system.web></configuration>");
+
+			var host = (StatusHost) ApplicationHost.CreateApplicationHost (typeof (StatusHost), "/app", directory);
+			try {
+				check (host, directory);
+			} finally {
+				host.Stop ();
+			}
+		}
+
+		[TestCase (false)]
+		[TestCase (true)]
+		public void OtherNamesOfFiles (bool relaxed)
+		{
+			CheckOtherNames (relaxed, (host, directory) => {
+				Assert.AreEqual (401, host.GetStatus ("/app/admin/a.txt"), "denied");
+				Assert.AreEqual (401, host.GetStatus (Session + "admin/a.txt"), "session denied");
+				foreach (string name in new string [] { "admin.", "admin ", "admin..", "admin. ", "admin .", "admin\u00a0", "admin\u3000", "v1.2/.. /admin" }) {
+					Assert.AreEqual (404, host.GetStatus ("/app/" + name + "/a.txt"), "file " + name);
+					Assert.AreEqual (404, host.GetStatus ("/app/" + name + "/b.any"), "handler " + name);
+					Assert.AreEqual (404, host.GetSectionStatus ("/app/" + name + "/a.txt"), "section " + name);
+					Assert.AreEqual (404, host.GetStatus ("/app/a.any", "rewrite=" + Uri.EscapeDataString ("~/" + name + "/b.any")), "rewrite " + name);
+					Assert.AreEqual (500, host.GetStatus ("/app/a.any", "execute=" + Uri.EscapeDataString ("~/" + name + "/b.any")), "execute " + name);
+					Assert.AreEqual (404, host.GetStatus (Session + name + "/a.txt"), "session " + name);
+				}
+				Assert.AreEqual (404, host.GetStatus ("/app/web.config."), "web.config.");
+				Assert.AreEqual (200, host.GetStatus ("/app/linked/sub/b.any"), "linked folder");
+				Assert.AreEqual (404, host.GetStatus ("/app/linked/sub /b.any"), "other name in a linked folder");
+				Assert.AreEqual (302, host.GetStatus ("/app/errors/missing.txt"), "settings of the folder");
+				foreach (string name in new string [] { "errors.", "errors ", "errors\u00a0" })
+					Assert.AreEqual (404, host.GetStatus ("/app/" + name + "/missing.txt"), "settings of " + name);
+				Assert.AreEqual (500, host.GetStatus ("/app/admin\t/"), "tab");
+				foreach (string space in new string [] { " ", "\u00a0" }) {
+					Assert.AreEqual (relaxed ? 403 : 404, host.GetStatus ("/app/web.config" + space), "web.config" + space);
+					Assert.AreEqual (relaxed ? 401 : 404, host.GetStatus ("/app/admin/a.txt" + space), "denied" + space);
+					Assert.AreEqual (relaxed ? 200 : 404, host.GetStatus ("/app/v1.2/a.txt" + space), "a.txt" + space);
+				}
+			});
+		}
+
+		[Test]
+		public void ShortNamesOfFiles ()
+		{
+			CheckOtherNames (false, (host, directory) => {
+				foreach (string name in new string [] { "a folder with a long name", "web.config" }) {
+					string shortName = GetShortName (Path.Combine (directory, name));
+					if (shortName.Length == 0 || String.Equals (name, shortName, StringComparison.OrdinalIgnoreCase))
+						Assert.Ignore ("This volume has no short names.");
+					string path = "/app/" + shortName + (name == "web.config" ? "" : "/a.txt");
+					Assert.AreEqual (404, host.GetStatus (path), path);
+					Assert.AreEqual (404, host.GetStatus (path.Replace ("/app/", Session)), "session " + path);
+					Assert.AreEqual (404, host.GetSectionStatus (path), "section " + path);
+				}
+			});
+		}
+
+		[TestCase (false)]
+		[TestCase (true)]
+		public void AcceptedNamesOfFiles (bool relaxed)
+		{
+			CheckOtherNames (relaxed, (host, directory) => {
+				foreach (string path in new string [] { "a folder with a long name/a.txt", "v1.2/a.txt", ".net/a.txt", "a..b/a.txt", "x~y/a.txt", "\u00e9t\u00e9/a.txt", "admin/../v1.2/a.txt", "virtual~1/b.any", "virtual /b.any" }) {
+					Assert.AreEqual (200, host.GetStatus ("/app/" + path), path);
+					Assert.AreEqual (200, host.GetStatus (Session + path), "session " + path);
+					Assert.AreEqual (200, host.GetSectionStatus ("/app/" + path), "section " + path);
+				}
+				Assert.AreEqual (relaxed ? 200 : 404, host.GetStatus ("/app/virtual./b.any"), "virtual.");
+				Assert.AreEqual (200, host.GetStatus ("/app/a.any", "rewrite=" + Uri.EscapeDataString ("~/v1.2/b.any ")), "rewrite");
+			});
+		}
+
+		[Test]
+		public void AuthorizationIgnoresPathInfo ()
+		{
+			CheckOtherNames (false, (host, directory) => {
+				foreach (string info in new string [] { "", "/x", "/x.", "/../../v1.2/b.any", "/../../a.any" })
+					Assert.AreEqual (401, host.GetStatus ("/app/admin/b.any", "", info), "denied " + info);
+				foreach (string info in new string [] { "/x", "/x.", "/a./b", "/../admin/b.any" })
+					Assert.AreEqual (200, host.GetStatus ("/app/v1.2/b.any", "", info), "allowed " + info);
+			});
 		}
 
 		static _Configuration OpenMapped (string virtualPath, bool application, string config)

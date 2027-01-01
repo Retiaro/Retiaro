@@ -303,7 +303,7 @@ namespace System.Web.Configuration {
 				return GetApplicationSection (sectionName);
 
 			HttpContext context = HttpContext.Current;
-			return GetSection (sectionName, GetCurrentPath (context));
+			return GetSectionNoCheck (sectionName, GetCurrentPath (context));
 		}
 
 		static bool IsWebApplication {
@@ -316,6 +316,14 @@ namespace System.Web.Configuration {
 		}
 
 		public static object GetSection (string sectionName, string path)
+		{
+			if (!String.IsNullOrEmpty (path) && IsWebApplication)
+				FileUtils.CheckVirtualPath (path.TrimEnd (), null);
+
+			return GetSectionNoCheck (sectionName, path);
+		}
+
+		internal static object GetSectionNoCheck (string sectionName, string path)
 		{
 			if (String.IsNullOrEmpty (sectionName))
 				return null;

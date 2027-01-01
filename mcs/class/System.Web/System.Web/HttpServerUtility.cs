@@ -122,6 +122,11 @@ namespace System.Web
 			if (cookieless)
 				exePath = UrlUtils.RemoveSessionId (VirtualPathUtility.GetDirectory (exePath), exePath);
 			
+			try {
+				context.Request.CheckFilePath (exePath);
+			} catch (HttpException e) {
+				throw new HttpException ("Error executing child request for " + path + ".", e);
+			}
 			IHttpHandler handler = context.ApplicationInstance.GetHandler (context, exePath, true);
 			Execute (handler, writer, preserveForm, exePath, queryString, isTransfer, true);
 		}
