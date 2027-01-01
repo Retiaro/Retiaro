@@ -10,7 +10,9 @@ using System;
 using System.IO;
 using System.Security.AccessControl;
 using System.Threading;
+using Microsoft.Win32.SafeHandles;
 using NUnit.Framework;
+using MonoTests.Helpers;
 
 namespace MonoTests.System.IO
 {
@@ -178,6 +180,166 @@ namespace MonoTests.System.IO
 			var fs = GetFileStreamWithClosedHandle ();
 
 			fs.FlushAsync (new CancellationToken ());
+		}
+#endif
+	}
+
+	[TestFixture]
+	public class FileStreamSafeHandleOwnerTests
+	{
+#if !MOBILE
+		string path;
+
+		[SetUp]
+		public void SetUp ()
+		{
+			path = Path.GetTempFileName ();
+		}
+
+		[TearDown]
+		public void TearDown ()
+		{
+			File.Delete (path);
+		}
+
+		FileStream OpenShared ()
+		{
+			return new FileStream (path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+		}
+
+		void OpenExclusive ()
+		{
+			new FileStream (path, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Close ();
+		}
+
+		static void WaitUntilClosed (SafeFileHandle handle)
+		{
+			for (int i = 0; i < 50 && !handle.IsClosed; i++) {
+				GC.Collect ();
+				GC.WaitForPendingFinalizers ();
+				Thread.Sleep (10);
+			}
+			Assert.IsTrue (handle.IsClosed, "handle closed");
+		}
+
+		[Test]
+		public void CloseClosesSafeFileHandle ()
+		{
+			using (var first = OpenShared ()) {
+				var handle = first.SafeFileHandle;
+				var second = new FileStream (handle, FileAccess.ReadWrite);
+				second.WriteByte (65);
+				second.Close ();
+
+				Assert.IsTrue (handle.IsClosed, "#1");
+				OpenExclusive ();
+			}
+			Assert.AreEqual ("A", File.ReadAllText (path), "#2");
+		}
+
+		[Test]
+		public void CloseSafeFileHandleThatDoesNotOwn ()
+		{
+			using (var first = OpenShared ()) {
+				var handle = new SafeFileHandle (first.Handle, false);
+				var second = new FileStream (handle, FileAccess.ReadWrite);
+				second.WriteByte (65);
+				second.Close ();
+
+				Assert.IsTrue (handle.IsClosed, "#1");
+				first.Seek (0, SeekOrigin.End);
+				first.WriteByte (66);
+			}
+			Assert.AreEqual ("AB", File.ReadAllText (path), "#2");
+		}
+
+#pragma warning disable 618
+		[Test]
+		public void CloseIntPtrThatIsNotOwned ()
+		{
+			using (var first = OpenShared ()) {
+				var second = new FileStream (first.Handle, FileAccess.ReadWrite, false);
+				second.WriteByte (65);
+				second.Close ();
+
+				first.Seek (0, SeekOrigin.End);
+				first.WriteByte (66);
+			}
+			Assert.AreEqual ("AB", File.ReadAllText (path), "#1");
+		}
+#pragma warning restore 618
+
+		[Test]
+		public void SafeFileHandleOfPathStreamClosesFile ()
+		{
+			using (var stream = OpenShared ()) {
+				stream.SafeFileHandle.Close ();
+				OpenExclusive ();
+			}
+		}
+
+		[Test]
+		public void CloseWaitsForReferencesOnHandle ()
+		{
+			var stream = OpenShared ();
+			var handle = stream.SafeFileHandle;
+			bool added = false;
+			handle.DangerousAddRef (ref added);
+			stream.Close ();
+
+			Assert.Throws<IOException> (() => OpenExclusive (), "#1");
+			handle.DangerousRelease ();
+			OpenExclusive ();
+		}
+
+		[Test]
+		[Category ("MultiThreaded")]
+		public void FinalizerWritesAndClosesPathStream ()
+		{
+			FinalizerHelpers.PerformNoPinAction (delegate () {
+				OpenShared ().WriteByte (65);
+			});
+			for (int i = 0; i < 50 && new FileInfo (path).Length == 0; i++) {
+				GC.Collect ();
+				GC.WaitForPendingFinalizers ();
+				Thread.Sleep (10);
+			}
+			GC.WaitForPendingFinalizers ();
+
+			OpenExclusive ();
+			Assert.AreEqual ("A", File.ReadAllText (path), "#1");
+		}
+
+		[Test]
+		[Category ("MultiThreaded")]
+		public void FinalizerClosesHandleWhenConstructorFails ()
+		{
+			using (var first = OpenShared ()) {
+				var handle = first.SafeFileHandle;
+				FinalizerHelpers.PerformNoPinAction (delegate () {
+					try {
+						new FileStream (handle, (FileAccess) 0);
+					} catch (ArgumentOutOfRangeException) {
+					}
+				});
+				WaitUntilClosed (handle);
+				OpenExclusive ();
+			}
+		}
+
+		[Test]
+		[Category ("MultiThreaded")]
+		public void FinalizerClosesSafeFileHandle ()
+		{
+			using (var first = OpenShared ()) {
+				var handle = first.SafeFileHandle;
+				FinalizerHelpers.PerformNoPinAction (delegate () {
+					new FileStream (handle, FileAccess.ReadWrite).WriteByte (65);
+				});
+				WaitUntilClosed (handle);
+				OpenExclusive ();
+			}
+			Assert.AreEqual ("A", File.ReadAllText (path), "#1");
 		}
 #endif
 	}

@@ -117,6 +117,19 @@ public class ConsoleTest
 	}
 
 	[Test]
+	public void WriteToClosedOutputStream ()
+	{
+		Stream stream = Console.OpenStandardOutput ();
+		stream.Close ();
+		Assert.Throws<NotSupportedException> (() => stream.WriteByte (65), "#1");
+
+		using (Stream other = Console.OpenStandardOutput ()) {
+			Assert.AreNotSame (Stream.Null, other, "#2");
+			other.WriteByte (10);
+		}
+	}
+
+	[Test]
 	public void TestRead()
 	{
 		String testStr = "This is a readline test";

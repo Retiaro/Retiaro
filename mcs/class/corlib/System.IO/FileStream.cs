@@ -72,7 +72,7 @@ namespace System.IO
 			if (handle == MonoIO.InvalidHandle)
 				throw new ArgumentException ("handle", Locale.GetText ("Invalid."));
 
-			Init (new SafeFileHandle (handle, false), access, ownsHandle, bufferSize, isAsync, isConsoleWrapper);
+			Init (new SafeFileHandle (handle, ownsHandle), access, bufferSize, isAsync, isConsoleWrapper);
 		}
 
 		// construct from filename
@@ -120,7 +120,7 @@ namespace System.IO
 
 		public FileStream (SafeFileHandle handle, FileAccess access, int bufferSize, bool isAsync)
 		{
-			Init (handle, access, false, bufferSize, isAsync, false);
+			Init (handle, access, bufferSize, isAsync, false);
 		}
 
 		[MonoLimitation ("This ignores the rights parameter")]
@@ -239,10 +239,9 @@ namespace System.IO
 				throw MonoIO.GetException (GetSecureFileName (path), error);
 			}
 
-			this.safeHandle = new SafeFileHandle (nativeHandle, false);
+			this.safeHandle = new SafeFileHandle (nativeHandle, true);
 
 			this.access = access;
-			this.owner = true;
 
 			/* Can we open non-files by name? */
 
@@ -273,10 +272,14 @@ namespace System.IO
 			}
 		}
 
-		private void Init (SafeFileHandle safeHandle, FileAccess access, bool ownsHandle, int bufferSize, bool isAsync, bool isConsoleWrapper)
+		private void Init (SafeFileHandle safeHandle, FileAccess access, int bufferSize, bool isAsync, bool isConsoleWrapper)
 		{
 			if (!isConsoleWrapper && safeHandle.IsInvalid)
 				throw new ArgumentException(Environment.GetResourceString("Arg_InvalidHandle"), "handle");
+
+			this.safeHandle = safeHandle;
+			this.isConsoleWrapper = isConsoleWrapper;
+
 			if (access < FileAccess.Read || access > FileAccess.ReadWrite)
 				throw new ArgumentOutOfRangeException ("access");
 			if (!isConsoleWrapper && bufferSize <= 0)
@@ -297,10 +300,8 @@ namespace System.IO
 				this.canseek = false;
 			}
 
-			this.safeHandle = safeHandle;
 			ExposeHandle ();
 			this.access = access;
-			this.owner = ownsHandle;
 			this.async = isAsync;
 			this.anonymous = false;
 
@@ -892,17 +893,8 @@ namespace System.IO
 					exc = e;
 				}
 
-				if (owner) {
-					MonoIOError error;
-
-					MonoIO.Close (safeHandle.DangerousGetHandle (), out error);
-					if (error != MonoIOError.ERROR_SUCCESS) {
-						// don't leak the path information for isolated storage
-						throw MonoIO.GetException (GetSecureFileName (name), error);
-					}
-
-					safeHandle.DangerousRelease ();
-				}
+				if (!isConsoleWrapper)
+					safeHandle.Dispose ();
 			}
 
 			canseek = false;
@@ -1143,7 +1135,7 @@ namespace System.IO
 		private long append_startpos;
 
 		private FileAccess access;
-		private bool owner;
+		private bool isConsoleWrapper;
 		private bool async;
 		private bool canseek;
 		private bool anonymous;
