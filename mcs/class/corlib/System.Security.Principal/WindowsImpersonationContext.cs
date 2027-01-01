@@ -39,6 +39,22 @@ namespace System.Security.Principal {
 
 		private IntPtr _token;
 		private bool undo;
+		private bool process;
+
+		internal WindowsImpersonationContext ()
+		{
+			process = true;
+			if (!Environment.IsRunningOnWindows)
+				return;
+
+			if (!OpenThreadToken (GetCurrentThread (), TOKEN_QUERY | TOKEN_IMPERSONATE, true, out _token)) {
+				if (Marshal.GetLastWin32Error () != ERROR_NO_TOKEN)
+					throw new SecurityException ("Couldn't open the token of the thread.");
+			} else if (!RevertToSelf ()) {
+				CloseToken (_token);
+				throw new SecurityException ("Couldn't impersonate token.");
+			}
+		}
 
 		internal WindowsImpersonationContext (IntPtr token)
 		{
@@ -71,6 +87,11 @@ namespace System.Security.Principal {
 
 		public void Undo ()
 		{
+			if (process) {
+				UndoProcess ();
+				return;
+			}
+
 			if (!RevertToSelf ()) {
 				CloseToken (_token);
 				throw new SecurityException ("Couldn't switch back to original token.");
@@ -79,6 +100,34 @@ namespace System.Security.Principal {
 			undo = true;
 			GC.SuppressFinalize (this);
 		}
+
+		private void UndoProcess ()
+		{
+			if (undo)
+				return;
+
+			undo = true;
+			GC.SuppressFinalize (this);
+
+			if (!Environment.IsRunningOnWindows)
+				return;
+
+			bool restored = _token == IntPtr.Zero ? RevertToSelf () : SetCurrentToken (_token);
+			if (_token != IntPtr.Zero)
+				CloseToken (_token);
+			if (!restored)
+				throw new SecurityException ("Couldn't switch back to original token.");
+		}
+
+		private const int ERROR_NO_TOKEN = 1008;
+		private const int TOKEN_IMPERSONATE = 0x0004;
+		private const int TOKEN_QUERY = 0x0008;
+
+		[DllImport ("kernel32.dll")]
+		private extern static IntPtr GetCurrentThread ();
+
+		[DllImport ("advapi32.dll", SetLastError = true)]
+		private extern static bool OpenThreadToken (IntPtr thread, int access, bool openAsSelf, out IntPtr token);
 
 		// see mono/mono/metadata/security.c for implementation
 
