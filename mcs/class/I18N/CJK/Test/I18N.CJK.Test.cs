@@ -158,6 +158,25 @@ namespace MonoTests.I18N.CJK
 		}
 
 		[Test]
+		public void CP932_EncoderFallback ()
+		{
+			var e = Encoding.GetEncoding (932, new EncoderReplacementFallback ("?"), new DecoderReplacementFallback ("?"));
+			Assert.AreEqual ("ab ?c?", e.GetString (e.GetBytes ("ab \u00e9c\u00c9")), "#1");
+			Assert.AreEqual ("ab ??c", e.GetString (e.GetBytes ("ab \ud83d\ude00c")), "#2");
+			Assert.AreEqual ("ab ?c", e.GetString (e.GetBytes ("ab \u0e01c".ToCharArray ())), "#3");
+			try {
+				e.GetBytes ("\u3042\ud83d\ude00", 0, 3, new byte [3], 0);
+				Assert.Fail ("#4");
+			} catch (ArgumentException) {
+			}
+			try {
+				e.GetBytes ("\u3042\ud83d\ude00".ToCharArray (), 0, 3, new byte [3], 0);
+				Assert.Fail ("#5");
+			} catch (ArgumentException) {
+			}
+		}
+
+		[Test]
 		public void CP932_Decode ()
 		{
 			AssertDecode (TestResourceHelper.GetFullPathOfResource ("Test/texts/japanese-utf8.txt"), TestResourceHelper.GetFullPathOfResource ("Test/texts/japanese-932.txt"), 932);

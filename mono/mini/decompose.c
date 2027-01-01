@@ -730,9 +730,8 @@ mono_decompose_long_opts (MonoCompile *cfg)
 				MONO_EMIT_NEW_COND_EXC (cfg, NE_UN, "OverflowException");
 
 				MONO_EMIT_NEW_COMPARE_IMM (cfg, MONO_LVREG_LS (tree->sreg1), 127);
-				MONO_EMIT_NEW_COND_EXC (cfg, GT, "OverflowException");
-				MONO_EMIT_NEW_COMPARE_IMM (cfg, MONO_LVREG_LS (tree->sreg1), -128);
-				MONO_EMIT_NEW_COND_EXC (cfg, LT, "OverflowException");
+				MONO_EMIT_NEW_COND_EXC (cfg, GT_UN, "OverflowException");
+
 				MONO_EMIT_NEW_UNALU (cfg, OP_ICONV_TO_I1, tree->dreg, MONO_LVREG_LS (tree->sreg1));
 				break;
 			case OP_LCONV_TO_OVF_U1:
@@ -779,9 +778,8 @@ mono_decompose_long_opts (MonoCompile *cfg)
 
 				/* Probe value to be within -32768 and 32767 */
 				MONO_EMIT_NEW_COMPARE_IMM (cfg, MONO_LVREG_LS (tree->sreg1), 32767);
-				MONO_EMIT_NEW_COND_EXC (cfg, GT, "OverflowException");
-				MONO_EMIT_NEW_COMPARE_IMM (cfg, MONO_LVREG_LS (tree->sreg1), -32768);
-				MONO_EMIT_NEW_COND_EXC (cfg, LT, "OverflowException");
+				MONO_EMIT_NEW_COND_EXC (cfg, GT_UN, "OverflowException");
+
 				MONO_EMIT_NEW_UNALU (cfg, OP_ICONV_TO_I2, tree->dreg, MONO_LVREG_LS (tree->sreg1));
 				break;
 			case OP_LCONV_TO_OVF_U2:

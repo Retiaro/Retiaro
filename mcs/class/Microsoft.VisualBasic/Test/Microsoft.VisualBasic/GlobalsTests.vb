@@ -38,7 +38,7 @@ Public Class GlobalsTests
     <Test()> _
     Public Sub ScriptEngineBuildVersionTest()
 #If NET_VER >= 4.0 Then
-        Assert.AreEqual(30319, Microsoft.VisualBasic.Globals.ScriptEngineBuildVersion, "#1")
+        Assert.AreEqual(9032, Microsoft.VisualBasic.Globals.ScriptEngineBuildVersion, "#1")
 #Else
         Assert.AreEqual(50727, Microsoft.VisualBasic.Globals.ScriptEngineBuildVersion, "#1")
 #End If
@@ -47,7 +47,7 @@ Public Class GlobalsTests
     <Test()> _
     Public Sub ScriptEngineMajorVersionTest()
 #If NET_VER >= 4.0 Then
-        Assert.AreEqual(10, Microsoft.VisualBasic.Globals.ScriptEngineMajorVersion, "#1")
+        Assert.AreEqual(14, Microsoft.VisualBasic.Globals.ScriptEngineMajorVersion, "#1")
 #Else
         Assert.AreEqual(8, Microsoft.VisualBasic.Globals.ScriptEngineMajorVersion, "#1")
 #End If

@@ -1727,6 +1727,48 @@ class Tests
 		return 0;
 	}
 
+	static bool ulong_to_sbyte_overflows (ulong value) {
+		try {
+			checked {
+				sbyte res = (sbyte)value;
+			}
+		} catch (OverflowException) {
+			return true;
+		}
+		return false;
+	}
+
+	static bool ulong_to_short_overflows (ulong value) {
+		try {
+			checked {
+				short res = (short)value;
+			}
+		} catch (OverflowException) {
+			return true;
+		}
+		return false;
+	}
+
+	public static int test_0_ulong_to_small_signed_ovf () {
+		if (!ulong_to_sbyte_overflows (0xffffffff))
+			return 1;
+		if (!ulong_to_sbyte_overflows (0xffffff80))
+			return 2;
+		if (!ulong_to_sbyte_overflows (128))
+			return 3;
+		if (ulong_to_sbyte_overflows (127))
+			return 4;
+		if (!ulong_to_short_overflows (0xffffffff))
+			return 5;
+		if (!ulong_to_short_overflows (0xffff8000))
+			return 6;
+		if (!ulong_to_short_overflows (32768))
+			return 7;
+		if (ulong_to_short_overflows (32767))
+			return 8;
+		return 0;
+	}
+
 	public static int test_0_ulong_div_zero () {
 		ulong d = 1;
 		ulong q = 0;

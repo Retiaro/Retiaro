@@ -54,8 +54,27 @@ namespace System.Runtime.InteropServices
 	public static partial class Marshal
 	{
 		/* fields */
-		public static readonly int SystemMaxDBCSCharSize = 2; // don't know what this is
+		public static readonly int SystemMaxDBCSCharSize = GetSystemMaxDBCSCharSize ();
 		public static readonly int SystemDefaultCharSize = Environment.IsRunningOnWindows ? 2 : 1;
+
+		[StructLayout (LayoutKind.Sequential)]
+		private unsafe struct CPINFO
+		{
+			public int MaxCharSize;
+			public fixed byte DefaultChar [2];
+			public fixed byte LeadByte [12];
+		}
+
+		[DllImport ("kernel32.dll")]
+		private static extern unsafe int GetCPInfo (uint codePage, CPINFO* info);
+
+		private static unsafe int GetSystemMaxDBCSCharSize ()
+		{
+			CPINFO info;
+			if (Environment.IsRunningOnWindows && GetCPInfo (0, &info) != 0)
+				return info.MaxCharSize;
+			return 2;
+		}
 
 #if !MOBILE || WINAOT
 		[MethodImplAttribute (MethodImplOptions.InternalCall)]

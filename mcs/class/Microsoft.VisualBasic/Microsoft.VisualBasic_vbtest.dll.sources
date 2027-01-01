@@ -38,3 +38,4 @@ Microsoft.VisualBasic/InteractionTests.vb
 Microsoft.VisualBasic/StringsTest.vb
 Microsoft.VisualBasic/VBFixedArrayAttributeTest.vb
 Microsoft.VisualBasic/VBFixedStringAttributeTest.vb
+Microsoft.VisualBasic.ApplicationServices/WindowsFormsApplicationBaseTest.vb
