@@ -1147,7 +1147,7 @@ emit_struct_conv_full (MonoMethodBuilder *mb, MonoClass *klass, gboolean to_obje
 		}
 	}
 
-	if (info->has_missing_types) {
+	if (info->has_missing_types || info->is_recursive) {
 		/* The native layout is not known, even if the types can be loaded now */
 		char *class_name = mono_type_full_name (m_class_get_byval_arg (klass));
 		char *msg = g_strdup_printf ("Type %s cannot be marshaled as an unmanaged structure.", class_name);
@@ -1321,13 +1321,20 @@ emit_struct_conv_full (MonoMethodBuilder *mb, MonoClass *klass, gboolean to_obje
 		default: {
 			int src_var, dst_var;
 
-			if (conv == MONO_MARSHAL_CONV_OBJECT_STRUCT &&
-				mono_class_from_mono_type_internal (ftype) == klass)
-			{
-				char *msg = g_strdup_printf("Cannot generate recursive code to marshal type %s\n", mono_type_full_name (m_class_get_byval_arg (klass)));
+			if (info->fields [i].is_recursive) {
 				/* Generating the code for this would infinitely recurse. */
-				mono_mb_emit_exception_marshal_directive (mb, msg);
-				return;
+				mono_mb_emit_ldloc (mb, 0);
+				mono_mb_emit_byte (mb, CEE_LDIND_I);
+				int const pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
+				char *class_name = mono_type_full_name (m_class_get_byval_arg (klass));
+				mono_mb_emit_exception_marshal_directive (mb, g_strdup_printf ("Cannot generate recursive code to marshal type %s", class_name));
+				g_free (class_name);
+				mono_mb_patch_branch (mb, pos);
+				mono_mb_emit_ldloc (mb, 1);
+				mono_mb_emit_byte (mb, CEE_LDC_I4_0);
+				mono_mb_emit_byte (mb, CEE_CONV_I);
+				mono_mb_emit_byte (mb, CEE_STIND_I);
+				break;
 			}
 
 			MonoType *int_type = mono_get_int_type ();
