@@ -698,7 +698,7 @@ field_object_construct (MonoDomain *domain, MonoClass *klass, MonoClassField *fi
 	goto_if_nok (error, fail);
 	MONO_HANDLE_SET (res, name, name);
 
-	if (field->type) {
+	if (field->type && !mono_field_type_is_missing (field)) {
 		MonoReflectionTypeHandle rt = mono_type_get_object_handle (domain, field->type, error);
 		goto_if_nok (error, fail);
 

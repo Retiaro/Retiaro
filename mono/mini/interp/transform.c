@@ -3054,6 +3054,13 @@ interp_field_from_token (MonoMethod *method, guint32 token, MonoClass **klass, M
 		return NULL;
 	}
 
+	mono_class_setup_fields (field->parent);
+	if (G_UNLIKELY (mono_field_type_is_missing (field))) {
+		/* The class can be used without this type, but not the field. */
+		mono_field_get_type_checked (field, error);
+		return_val_if_nok (error, NULL);
+	}
+
 	return field;
 }
 

@@ -253,6 +253,21 @@ cache_memberref_sig (MonoImage *image, guint32 sig_idx, gpointer sig)
 }
 
 static MonoClassField*
+find_field_with_missing_type (MonoClass *klass, const char *name)
+{
+	mono_class_setup_fields (klass);
+	for (; klass; klass = m_class_get_parent (klass)) {
+		gpointer iter = NULL;
+		MonoClassField *field;
+		while ((field = mono_class_get_fields_internal (klass, &iter))) {
+			if (mono_field_type_is_missing (field) && !strcmp (name, mono_field_get_name (field)))
+				return field;
+		}
+	}
+	return NULL;
+}
+
+static MonoClassField*
 field_from_memberref (MonoImage *image, guint32 token, MonoClass **retklass,
 		      MonoGenericContext *context, MonoError *error)
 {
@@ -318,6 +333,14 @@ field_from_memberref (MonoImage *image, guint32 token, MonoClass **retklass,
 		ERROR_DECL (inner_error);
 		sig_type = mono_metadata_parse_type_checked (image, NULL, 0, FALSE, ptr, &ptr, inner_error);
 		if (sig_type == NULL) {
+			field = find_field_with_missing_type (klass, fname);
+			if (field) {
+				/* The class is loaded without the type of this field. The caller gets the error when it asks for the type. */
+				mono_error_cleanup (inner_error);
+				if (retklass)
+					*retklass = klass;
+				return field;
+			}
 			mono_error_set_field_missing (error, klass, fname, NULL, "Could not parse field signature %08x due to: %s", token, mono_error_get_message (inner_error));
 			mono_error_cleanup (inner_error);
 			return NULL;

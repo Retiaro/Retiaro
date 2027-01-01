@@ -5545,7 +5545,13 @@ ves_icall_System_Runtime_InteropServices_Marshal_SizeOf (MonoReflectionTypeHandl
 	}
 
 	guint32 align;
-	return (guint32)mono_marshal_type_size (type, NULL, &align, FALSE, m_class_is_unicode (klass));
+	guint32 const size = (guint32)mono_marshal_type_size (type, NULL, &align, FALSE, m_class_is_unicode (klass));
+	MonoMarshalType * const info = mono_class_get_marshal_info (klass);
+	if (info && info->has_missing_types) {
+		mono_error_set_argument_format (error, "t", "Type %s cannot be marshaled as an unmanaged structure.", m_class_get_name (klass));
+		return 0;
+	}
+	return size;
 }
 
 guint32
@@ -5674,6 +5680,10 @@ ves_icall_System_Runtime_InteropServices_Marshal_OffsetOf (MonoReflectionTypeHan
 	}
 
 	MonoMarshalType *info = mono_marshal_load_type_info (klass);
+	if (info->has_missing_types) {
+		mono_error_set_argument_format (error, "t", "Type %s cannot be marshaled as an unmanaged structure.", m_class_get_name (klass));
+		return 0;
+	}
 	return info->fields [match_index].offset;
 }
 
@@ -5734,6 +5744,9 @@ mono_struct_delete_old (MonoClass *klass, char *ptr)
 		mono_struct_delete_old (m_class_get_parent (klass), ptr);
 
 	info = mono_marshal_load_type_info (klass);
+	/* The structure can't have been written by us */
+	if (info->has_missing_types)
+		return;
 
 	for (i = 0; i < info->num_fields; i++) {
 		MonoMarshalConv conv;
@@ -6049,6 +6062,7 @@ mono_marshal_load_type_info (MonoClass* klass)
 		/* Add parent size to real size */
 		native_size += parent_size;
 		info->native_size = parent_size;
+		info->has_missing_types = mono_marshal_load_type_info (m_class_get_parent (klass))->has_missing_types;
 	}
 
 	packing = m_class_get_packing_size (klass) ? m_class_get_packing_size (klass) : 8;
@@ -6063,7 +6077,14 @@ mono_marshal_load_type_info (MonoClass* klass)
 
 		if (mono_field_is_deleted (field))
 			continue;
-		if (field->type->attrs & FIELD_ATTRIBUTE_HAS_FIELD_MARSHAL)
+		if (mono_field_type_is_missing (field)) {
+			ERROR_DECL (error);
+			mono_field_get_type_checked (field, error);
+			mono_error_cleanup (error);
+		}
+		if (mono_field_type_is_missing (field) && field->type->type != MONO_TYPE_I)
+			info->has_missing_types = TRUE;
+		else if (field->type->attrs & FIELD_ATTRIBUTE_HAS_FIELD_MARSHAL)
 			mono_metadata_field_info_with_mempool (m_class_get_image (klass), mono_metadata_token_index (mono_class_get_field_token (field)) - 1, 
 						  NULL, NULL, &info->fields [j].mspec);
 
@@ -6095,6 +6116,11 @@ mono_marshal_load_type_info (MonoClass* klass)
 			info->native_size = MAX (info->native_size, info->fields [j].offset + size);
 			break;
 		}	
+		if (MONO_TYPE_ISSTRUCT (field->type) || field->type->type == MONO_TYPE_CLASS) {
+			MonoMarshalType *field_info = mono_class_get_marshal_info (mono_class_from_mono_type_internal (field->type));
+			if (field_info && field_info->has_missing_types)
+				info->has_missing_types = TRUE;
+		}
 		j++;
 	}
 

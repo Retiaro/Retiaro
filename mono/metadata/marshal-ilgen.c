@@ -1147,6 +1147,16 @@ emit_struct_conv_full (MonoMethodBuilder *mb, MonoClass *klass, gboolean to_obje
 		}
 	}
 
+	if (info->has_missing_types) {
+		/* The native layout is not known, even if the types can be loaded now */
+		char *class_name = mono_type_full_name (m_class_get_byval_arg (klass));
+		char *msg = g_strdup_printf ("Type %s cannot be marshaled as an unmanaged structure.", class_name);
+		mono_mb_emit_exception_full (mb, "System", "TypeLoadException", mono_mb_strdup (mb, msg));
+		g_free (msg);
+		g_free (class_name);
+		return;
+	}
+
 	for (i = 0; i < info->num_fields; i++) {
 		MonoMarshalNative ntype;
 		MonoMarshalConv conv;

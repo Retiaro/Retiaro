@@ -973,6 +973,9 @@ create_custom_attr (MonoImage *image, MonoMethod *method, const guchar *data, gu
 				goto fail;
 			}
 
+			mono_field_get_type_checked (field, error);
+			goto_if_nok (error, fail);
+
 			MonoObject *param_obj;
 			val = load_cattr_value (image, field->type, &param_obj, named, data_end, &named, error);
 			if (param_obj)
@@ -1159,6 +1162,11 @@ mono_reflection_create_custom_attr_data_args (MonoImage *image, MonoMethod *meth
 				goto fail;
 			}
 
+			mono_field_get_type_checked (field, error);
+			if (!is_ok (error)) {
+				g_free (name);
+				return;
+			}
 			arginfo [j].type = field->type;
 			arginfo [j].field = field;
 
@@ -1315,6 +1323,11 @@ mono_reflection_create_custom_attr_data_args_noalloc (MonoImage *image, MonoMeth
 				goto fail;
 			}
 
+			mono_field_get_type_checked (field, error);
+			if (!is_ok (error)) {
+				g_free (name);
+				goto fail;
+			}
 			arginfo [j].type = field->type;
 			arginfo [j].field = field;
 

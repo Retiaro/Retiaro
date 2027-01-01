@@ -347,7 +347,7 @@ mono_class_setup_fields (MonoClass *klass)
 				break;
 			}
 		}
-		if (mono_type_has_exceptions (field->type)) {
+		if (mono_type_has_exceptions (field->type) && !mono_field_set_type_missing (field)) {
 			char *class_name = mono_type_get_full_name (klass);
 			char *type_name = mono_type_full_name (field->type);
 
@@ -2158,6 +2158,19 @@ mono_class_layout_fields (MonoClass *klass, int base_instance_size, int packing_
 	}
 	}
 
+	/* The size of a structure which failed to load is unknown */
+	for (i = 0; i < top; i++) {
+		field = &klass->fields [i];
+		if (mono_field_is_deleted (field) || (field->type->attrs & FIELD_ATTRIBUTE_STATIC) || mono_type_is_reference (field->type))
+			continue;
+		if (mono_type_has_exceptions (field->type)) {
+			mono_class_set_type_load_failure (klass, "Field '%s' has an invalid type.", field->name);
+			g_free (field_offsets);
+			g_free (fields_has_references);
+			return;
+		}
+	}
+
 	if (layout != TYPE_ATTRIBUTE_EXPLICIT_LAYOUT) {
 		/*
 		 * This leads to all kinds of problems with nested structs, so only
@@ -2239,7 +2252,7 @@ mono_class_layout_fields (MonoClass *klass, int base_instance_size, int packing_
 		/* Type may not be initialized yet. Don't initialize it. If
 		   it's a reference type we can get the size without
 		   recursing */
-		if (mono_type_has_exceptions (field->type)) {
+		if (mono_type_has_exceptions (field->type) && !mono_field_set_type_missing (field)) {
 			mono_class_set_type_load_failure (klass, "Field '%s' has an invalid type.", field->name);
 			break;
 		}
@@ -2248,7 +2261,7 @@ mono_class_layout_fields (MonoClass *klass, int base_instance_size, int packing_
 
 		size = mono_type_size (field->type, &align);
 		/* Check again in case initializing the field's type caused a failure */
-		if (mono_type_has_exceptions (field->type)) {
+		if (mono_type_has_exceptions (field->type) && !mono_field_set_type_missing (field)) {
 			mono_class_set_type_load_failure (klass, "Field '%s' has an invalid type.", field->name);
 			break;
 		}

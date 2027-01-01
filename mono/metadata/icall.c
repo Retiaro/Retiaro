@@ -1985,6 +1985,14 @@ ves_icall_System_Reflection_FieldInfo_get_marshal_info (MonoReflectionFieldHandl
 	if (ftype && !(ftype->attrs & FIELD_ATTRIBUTE_HAS_FIELD_MARSHAL))
 		return MONO_HANDLE_CAST (MonoReflectionMarshalAsAttribute, NULL_HANDLE);
 
+	if (mono_field_type_is_missing (field)) {
+		MonoMarshalSpec *spec = NULL;
+		mono_metadata_field_info_with_mempool (m_class_get_image (klass), mono_metadata_token_index (mono_class_get_field_token (field)) - 1, NULL, NULL, &spec);
+		if (!spec)
+			return MONO_HANDLE_CAST (MonoReflectionMarshalAsAttribute, NULL_HANDLE);
+		return mono_reflection_marshal_as_attribute_from_marshal_spec (domain, klass, spec, error);
+	}
+
 	MonoMarshalType *info = mono_marshal_load_type_info (klass);
 
 	for (int i = 0; i < info->num_fields; ++i) {
@@ -2393,6 +2401,8 @@ ves_icall_System_RuntimeFieldHandle_SetValueDirect (MonoReflectionFieldHandle fi
 	g_assert (obj);
 
 	mono_class_setup_fields (f->parent);
+	mono_field_get_type_checked (f, error);
+	return_if_nok (error);
 
 	if (!MONO_TYPE_ISSTRUCT (m_class_get_byval_arg (f->parent))) {
 		MonoObjectHandle objHandle = typed_reference_to_object (obj, error);
@@ -2425,11 +2435,11 @@ ves_icall_RuntimeFieldInfo_GetRawConstantValue (MonoReflectionFieldHandle rfield
 
 	mono_class_init_internal (field->parent);
 
+	if (!(mono_field_get_flags (field) & FIELD_ATTRIBUTE_HAS_DEFAULT))
+		goto invalid_operation;
+
 	t = mono_field_get_type_checked (field, error);
 	goto_if_nok (error, return_null);
-
-	if (!(t->attrs & FIELD_ATTRIBUTE_HAS_DEFAULT))
-		goto invalid_operation;
 
 	if (image_is_dynamic (m_class_get_image (field->parent))) {
 		MonoClass *klass = field->parent;

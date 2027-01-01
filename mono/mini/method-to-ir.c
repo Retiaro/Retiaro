@@ -10127,6 +10127,11 @@ calli_end:
 			*/
 
 			ftype = mono_field_get_type_internal (field);
+			if (G_UNLIKELY (mono_field_type_is_missing (field))) {
+				/* The class can be used without this type, but not the field. */
+				ftype = mono_field_get_type_checked (field, cfg->error);
+				CHECK_CFG_ERROR;
+			}
 			if (!is_instance && !(ftype->attrs & FIELD_ATTRIBUTE_STATIC))
 				UNVERIFIED;
 
