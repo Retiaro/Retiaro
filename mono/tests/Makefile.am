@@ -10,6 +10,7 @@ check-local:
 	$(MAKE) test-type-load || ok=false; \
 	$(MAKE) test-multi-netmodule || ok=false; \
 	$(MAKE) test-cattr-type-load || ok=false; \
+	$(MAKE) test-missing-field-type || ok=false; \
 	$(MAKE) test-reflection-load-with-context || ok=false; \
 	$(MAKE) test-platform || ok=false; \
 	$(MAKE) test-console-output || ok=false; \
@@ -1329,6 +1330,7 @@ PROFILE_DISABLED_TESTS += \
 	call_missing_method.exe \
 	call_missing_class.exe \
 	custom-attr-errors.exe \
+	missing-field-type.exe \
 	ldfld_missing_field.exe \
 	ldfld_missing_class.exe \
 	vt-sync-method.exe \
@@ -2263,6 +2265,19 @@ custom-attr-errors.exe custom-attr-errors-lib.dll: custom-attr-errors.cs custom-
 	$(Q) $(MCS) /t:library custom-attr-errors-lib.cs
 
 test-cattr-type-load: custom-attr-errors.exe
+	$(Q) $(TOOLS_RUNTIME) $(TEST_RUNNER) --testsuite-name $@ --disabled "$(DISABLED_TESTS)" $<
+
+EXTRA_DIST += missing-field-type.cs missing-field-type-lib.cs
+
+# The test runs with a library without the types, without missing-field-type-gone.dll, which is renamed
+missing-field-type.exe missing-field-type-lib.dll missing-field-type-late.dll: missing-field-type.cs missing-field-type-lib.cs $(TEST_DRIVER_DEPEND)
+	$(Q) $(MCS) -t:library -d:WITH_MISSING_TYPES -out:missing-field-type-lib.dll $(srcdir)/missing-field-type-lib.cs
+	$(Q) $(MCS) -t:library -d:WITH_MISSING_TYPES -out:missing-field-type-gone.dll $(srcdir)/missing-field-type-lib.cs
+	$(Q) $(MCS) -unsafe -r:TestDriver.dll -r:missing-field-type-lib.dll -r:gone=missing-field-type-gone.dll -out:missing-field-type.exe $(srcdir)/missing-field-type.cs
+	$(Q) mv missing-field-type-gone.dll missing-field-type-late.dll
+	$(Q) $(MCS) -t:library -out:missing-field-type-lib.dll $(srcdir)/missing-field-type-lib.cs
+
+test-missing-field-type: missing-field-type.exe
 	$(Q) $(TOOLS_RUNTIME) $(TEST_RUNNER) --testsuite-name $@ --disabled "$(DISABLED_TESTS)" $<
 
 EXTRA_DIST += reflection-load-with-context-lib.cs reflection-load-with-context-second-lib.cs reflection-load-with-context.cs
