@@ -71,4 +71,42 @@ public class Tests {
 
 		return ptr == round ? 0 : 1;
 	}
+
+	class BaseWithDerivedField {
+		public int a = 1;
+		public DerivedFromBase b;
+	}
+
+	class DerivedFromBase : BaseWithDerivedField {
+		public int c = 2;
+	}
+
+	[StructLayout (LayoutKind.Sequential)]
+	struct StructWithBase {
+		public int x;
+		public BaseWithDerivedField o;
+	}
+
+	delegate void BaseWithDerivedFieldDelegate (BaseWithDerivedField a);
+
+	static int test_0_base_with_derived_field_offsetof () {
+		return (int) Marshal.OffsetOf (typeof (StructWithBase), "x");
+	}
+
+	static int test_0_base_with_derived_field_structure_to_ptr () {
+		IntPtr p = Marshal.AllocHGlobal (256);
+		try {
+			Marshal.StructureToPtr (new StructWithBase { x = 5 }, p, false);
+			return Marshal.ReadInt32 (p) == 5 ? 0 : 1;
+		} finally {
+			Marshal.FreeHGlobal (p);
+		}
+	}
+
+	static int test_0_base_with_derived_field_delegate () {
+		BaseWithDerivedFieldDelegate d = a => {};
+		IntPtr p = Marshal.GetFunctionPointerForDelegate (d);
+		GC.KeepAlive (d);
+		return p != IntPtr.Zero ? 0 : 1;
+	}
 }

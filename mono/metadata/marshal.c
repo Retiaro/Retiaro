@@ -6062,7 +6062,8 @@ mono_marshal_load_type_info (MonoClass* klass)
 		/* Add parent size to real size */
 		native_size += parent_size;
 		info->native_size = parent_size;
-		info->has_missing_types = mono_marshal_load_type_info (m_class_get_parent (klass))->has_missing_types;
+		MonoMarshalType *parent_info = mono_class_get_marshal_info (m_class_get_parent (klass));
+		info->has_missing_types = parent_info && parent_info->has_missing_types;
 	}
 
 	packing = m_class_get_packing_size (klass) ? m_class_get_packing_size (klass) : 8;
