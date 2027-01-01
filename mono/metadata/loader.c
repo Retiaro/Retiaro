@@ -473,9 +473,27 @@ mono_metadata_signature_vararg_match (MonoMethodSignature *sig1, MonoMethodSigna
 	return TRUE;
 }
 
+/*
+ * A method with a missing type in its signature is not the one we look for: the types of that
+ * one are loaded. Keep the error in LOAD_ERROR, it is reported if the method is not found.
+ */
+static MonoMethodSignature*
+get_signature_for_lookup (MonoMethod *method, MonoError *load_error)
+{
+	ERROR_DECL (error);
+	MonoMethodSignature *sig = mono_method_signature_checked (method, error);
+	if (!sig) {
+		if (is_ok (load_error))
+			mono_error_move (load_error, error);
+		else
+			mono_error_cleanup (error);
+	}
+	return sig;
+}
+
 static MonoMethod *
 find_method_in_class (MonoClass *klass, const char *name, const char *qname, const char *fqname,
-		      MonoMethodSignature *sig, MonoClass *from_class, MonoError *error)
+		      MonoMethodSignature *sig, MonoClass *from_class, MonoError *load_error, MonoError *error)
 {
  	int i;
 
@@ -506,9 +524,7 @@ find_method_in_class (MonoClass *klass, const char *name, const char *qname, con
 			if (!is_ok (error)) //bail out if we hit a loader error
 				return NULL;
 			if (method) {
-				other_sig = mono_method_signature_checked (method, error);
-				if (!is_ok (error)) //bail out if we hit a loader error
-					return NULL;				
+				other_sig = get_signature_for_lookup (method, load_error);
 				if (other_sig && (sig->call_convention != MONO_CALL_VARARG) && mono_metadata_signature_equal (sig, other_sig))
 					return method;
 			}
@@ -542,10 +558,7 @@ find_method_in_class (MonoClass *klass, const char *name, const char *qname, con
 		      (qname && !strcmp (m->name, qname)) ||
 		      (name && !strcmp (m->name, name))))
 			continue;
-		msig = mono_method_signature_checked (m, error);
-		if (!is_ok (error)) //bail out if we hit a loader error 
-			return NULL;
-
+		msig = get_signature_for_lookup (m, load_error);
 		if (!msig)
 			continue;
 
@@ -571,6 +584,7 @@ find_method (MonoClass *in_class, MonoClass *ic, const char* name, MonoMethodSig
 	gboolean is_interface;
 	MonoMethod *result = NULL;
 	MonoClass *initial_class = in_class;
+	ERROR_DECL (load_error);
 
 	error_init (error);
 	is_interface = MONO_CLASS_IS_INTERFACE_INTERNAL (in_class);
@@ -589,7 +603,7 @@ find_method (MonoClass *in_class, MonoClass *ic, const char* name, MonoMethodSig
 
 	while (in_class) {
 		g_assert (from_class);
-		result = find_method_in_class (in_class, name, qname, fqname, sig, from_class, error);
+		result = find_method_in_class (in_class, name, qname, fqname, sig, from_class, load_error, error);
 		if (result || !is_ok (error))
 			goto out;
 
@@ -622,7 +636,7 @@ find_method (MonoClass *in_class, MonoClass *ic, const char* name, MonoMethodSig
 			else
 				ic_fqname = NULL;
 
-			result = find_method_in_class (in_ic, ic ? name : NULL, ic_qname, ic_fqname, sig, from_ic, error);
+			result = find_method_in_class (in_ic, ic ? name : NULL, ic_qname, ic_fqname, sig, from_ic, load_error, error);
 			g_free (ic_class_name);
 			g_free (ic_fqname);
 			g_free (ic_qname);
@@ -636,13 +650,18 @@ find_method (MonoClass *in_class, MonoClass *ic, const char* name, MonoMethodSig
 	g_assert (!in_class == !from_class);
 
 	if (is_interface)
-		result = find_method_in_class (mono_defaults.object_class, name, qname, fqname, sig, mono_defaults.object_class, error);
+		result = find_method_in_class (mono_defaults.object_class, name, qname, fqname, sig, mono_defaults.object_class, load_error, error);
 
 	//we did not find the method
-	if (!result && is_ok (error))
-		mono_error_set_method_missing (error, initial_class, name, sig, NULL);
+	if (!result && is_ok (error)) {
+		if (is_ok (load_error))
+			mono_error_set_method_missing (error, initial_class, name, sig, NULL);
+		else
+			mono_error_move (error, load_error);
+	}
 		
  out:
+	mono_error_cleanup (load_error);
 	g_free (class_name);
 	g_free (fqname);
 	g_free (qname);
