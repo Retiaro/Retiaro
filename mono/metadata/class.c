@@ -207,7 +207,7 @@ mono_class_from_typeref_checked (MonoImage *image, guint32 type_token, MonoError
 	g_assert (image->references [idx - 1]);
 
 	/* If the assembly did not load, register this as a type load exception */
-	if (image->references [idx - 1] == REFERENCE_MISSING){
+	if (image->references [idx - 1] == REFERENCE_MISSING && !mono_assembly_resolve_missing_reference (image, idx - 1)) {
 		MonoAssemblyName aname;
 		memset (&aname, 0, sizeof (MonoAssemblyName));
 		char *human_name;

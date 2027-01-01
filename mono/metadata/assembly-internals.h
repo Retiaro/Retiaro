@@ -150,6 +150,9 @@ mono_assembly_get_name_internal (MonoAssembly *assembly);
 MONO_PROFILER_API MonoImage*
 mono_assembly_get_image_internal (MonoAssembly *assembly);
 
+gboolean
+mono_assembly_resolve_missing_reference (MonoImage *image, int index);
+
 void
 mono_set_assemblies_path_direct (char **path);
 

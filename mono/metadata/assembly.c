@@ -1735,6 +1735,46 @@ mono_assembly_get_assemblyref_checked (MonoImage *image, int index, MonoAssembly
 	return TRUE;
 }
 
+/*
+ * mono_assembly_resolve_missing_reference:
+ *
+ * The reference INDEX of IMAGE was not found before. Raise AssemblyResolve again, like .NET Framework:
+ * the handler might have been added since. The files are not searched again.
+ *
+ * Returns TRUE if the reference is now loaded.
+ */
+gboolean
+mono_assembly_resolve_missing_reference (MonoImage *image, int index)
+{
+	MonoAssembly *reference;
+	MonoAssemblyName aname;
+	ERROR_DECL (error);
+
+	if (!image->assembly || image_is_dynamic (image))
+		return FALSE;
+
+	memset (&aname, 0, sizeof (MonoAssemblyName));
+	if (!mono_assembly_get_assemblyref_checked (image, index, &aname, error)) {
+		mono_error_cleanup (error);
+		return FALSE;
+	}
+
+	gboolean refonly = mono_asmctx_get_kind (&image->assembly->context) == MONO_ASMCTX_REFONLY;
+	reference = mono_assembly_invoke_search_hook_internal (mono_image_get_alc (image), image->assembly, &aname, refonly, TRUE);
+	reference = prevent_reference_assembly_from_running (reference, refonly);
+	if (!reference)
+		return FALSE;
+
+	mono_image_lock (image);
+	if (image->references [index] == REFERENCE_MISSING) {
+		mono_assembly_addref (reference);
+		mono_memory_barrier ();
+		image->references [index] = reference;
+	}
+	mono_image_unlock (image);
+	return TRUE;
+}
+
 /**
  * mono_assembly_load_reference:
  */
