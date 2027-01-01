@@ -264,17 +264,20 @@ namespace MonoTests.System.Web.Configuration {
 			string bin = Path.Combine (directory, "bin");
 			Directory.CreateDirectory (bin);
 			Directory.CreateDirectory (Path.Combine (directory, "secret"));
+			Directory.CreateDirectory (Path.Combine (directory, "open", "folder", "secret"));
 			foreach (string file in Directory.GetFiles (Path.GetDirectoryName (typeof (LocationHost).Assembly.Location), "*.dll"))
 				File.Copy (file, Path.Combine (bin, Path.GetFileName (file)));
 			File.WriteAllText (Path.Combine (directory, "web.config"), "<configuration><location path=\"admin\">" + deny + "</location><location path=\"one.aspx\">" + deny + "</location></configuration>");
 			File.WriteAllText (Path.Combine (directory, "secret", "web.config"), "<configuration>" + deny + "</configuration>");
+			File.WriteAllText (Path.Combine (directory, "open", "folder", "secret", "web.config"), "<configuration>" + deny + "</configuration>");
 
 			var host = (LocationHost) ApplicationHost.CreateApplicationHost (typeof (LocationHost), "/app", directory);
 			try {
-				foreach (string path in new string [] { "/app/admin", "/app/admin/a.aspx", "/app/ADMIN/a.aspx", "/APP/Admin/sub/a.aspx", "/app//admin/a.aspx", "/app/./admin/a.aspx", "/app/other/../admin/a.aspx", "/app/admin\\a.aspx", "/app/one.aspx", "/app/secret/a.aspx", "/app/./secret/a.aspx" })
+				foreach (string path in new string [] { "/app/admin", "/app/admin/a.aspx", "/app/ADMIN/a.aspx", "/APP/Admin/sub/a.aspx", "/app//admin/a.aspx", "/app/./admin/a.aspx", "/app/other/../admin/a.aspx", "/app/admin\\a.aspx", "/app/one.aspx", "/app/secret/a.aspx", "/app/./secret/a.aspx", "/app/open/folder/secret/a.aspx", "/app/Open/Folder/Secret/sub/a.aspx" })
 					Assert.AreEqual ("Deny", host.FirstRule (path), path);
-				foreach (string path in new string [] { "/app", "/app/a.aspx", "/app/administrator/a.aspx", "/app/admin/../a.aspx" })
+				foreach (string path in new string [] { "/app", "/app/a.aspx", "/app/administrator/a.aspx", "/app/admin/../a.aspx", "/app/open/a.aspx", "/app/open/folder/a.aspx", "/app/.." })
 					Assert.AreEqual ("Allow", host.FirstRule (path), path);
+				Assert.Throws<HttpException> (() => host.FirstRule ("/app/../../a.aspx"));
 			} finally {
 				host.Stop ();
 			}
