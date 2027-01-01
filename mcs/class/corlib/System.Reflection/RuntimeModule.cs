@@ -49,7 +49,7 @@ namespace System.Reflection {
 #pragma warning disable 649
 		#region Sync with object-internals.h
 		#region Sync with ModuleBuilder
-		internal IntPtr _impl; /* a pointer to a MonoImage */
+		internal IntPtr m_pData; /* a pointer to a MonoImage */
 		internal Assembly assembly;
 		internal string fqname;
 		internal string name;
@@ -84,9 +84,9 @@ namespace System.Reflection {
 		override
 		int MDStreamVersion {
 			get {
-				if (_impl == IntPtr.Zero)
+				if (m_pData == IntPtr.Zero)
 					throw new NotSupportedException ();
-				return GetMDStreamVersion (_impl);
+				return GetMDStreamVersion (m_pData);
 			}
 		}
 
@@ -149,7 +149,7 @@ namespace System.Reflection {
 			if (IsResource ())
 				return null;
 
-			Type globalType = GetGlobalType (_impl);
+			Type globalType = GetGlobalType (m_pData);
 			return (globalType != null) ? globalType.GetField (name, bindingAttr) : null;
 		}
 
@@ -159,7 +159,7 @@ namespace System.Reflection {
 			if (IsResource ())
 				return new FieldInfo [0];
 
-			Type globalType = GetGlobalType (_impl);
+			Type globalType = GetGlobalType (m_pData);
 			return (globalType != null) ? globalType.GetFields (bindingFlags) : new FieldInfo [0];
 		}
 
@@ -177,7 +177,7 @@ namespace System.Reflection {
 			if (IsResource ())
 				return null;
 
-			Type globalType = GetGlobalType (_impl);
+			Type globalType = GetGlobalType (m_pData);
 			if (globalType == null)
 				return null;
 			if (types == null)
@@ -191,15 +191,15 @@ namespace System.Reflection {
 			if (IsResource ())
 				return new MethodInfo [0];
 
-			Type globalType = GetGlobalType (_impl);
+			Type globalType = GetGlobalType (m_pData);
 			return (globalType != null) ? globalType.GetMethods (bindingFlags) : new MethodInfo [0];
 		}
 
-		internal override ModuleHandle GetModuleHandleImpl() => new ModuleHandle (_impl);
+		internal override ModuleHandle GetModuleHandleImpl() => new ModuleHandle (this);
 
 		public override
 		void GetPEKind (out PortableExecutableKinds peKind, out ImageFileMachine machine) {
-			RuntimeModule.GetPEKind (_impl, out peKind, out machine);
+			RuntimeModule.GetPEKind (m_pData, out peKind, out machine);
 		}
 
 		public override
@@ -221,7 +221,7 @@ namespace System.Reflection {
 		public
 		override
 		FieldInfo ResolveField (int metadataToken, Type [] genericTypeArguments, Type [] genericMethodArguments) {
-			return ResolveField (this, _impl, metadataToken, genericTypeArguments, genericMethodArguments);
+			return ResolveField (this, m_pData, metadataToken, genericTypeArguments, genericMethodArguments);
 		}
 
 		internal static FieldInfo ResolveField (Module module, IntPtr monoModule, int metadataToken, Type [] genericTypeArguments, Type [] genericMethodArguments) {
@@ -237,7 +237,7 @@ namespace System.Reflection {
 		public
 		override
 		MemberInfo ResolveMember (int metadataToken, Type [] genericTypeArguments, Type [] genericMethodArguments) {
-			return ResolveMember (this, _impl, metadataToken, genericTypeArguments, genericMethodArguments);
+			return ResolveMember (this, m_pData, metadataToken, genericTypeArguments, genericMethodArguments);
 		}
 
 		internal static MemberInfo ResolveMember (Module module, IntPtr monoModule, int metadataToken, Type [] genericTypeArguments, Type [] genericMethodArguments) {
@@ -253,7 +253,7 @@ namespace System.Reflection {
 		public
 		override
 		MethodBase ResolveMethod (int metadataToken, Type [] genericTypeArguments, Type [] genericMethodArguments) {
-			return ResolveMethod (this, _impl, metadataToken, genericTypeArguments, genericMethodArguments);
+			return ResolveMethod (this, m_pData, metadataToken, genericTypeArguments, genericMethodArguments);
 		}
 
 		internal static MethodBase ResolveMethod (Module module, IntPtr monoModule, int metadataToken, Type [] genericTypeArguments, Type [] genericMethodArguments) {
@@ -269,7 +269,7 @@ namespace System.Reflection {
 		public
 		override
 		string ResolveString (int metadataToken) {
-			return ResolveString (this, _impl, metadataToken);
+			return ResolveString (this, m_pData, metadataToken);
 		}
 
 		internal static string ResolveString (Module module, IntPtr monoModule, int metadataToken) {
@@ -285,7 +285,7 @@ namespace System.Reflection {
 		public
 		override
 		Type ResolveType (int metadataToken, Type [] genericTypeArguments, Type [] genericMethodArguments) {
-			return ResolveType (this, _impl,  metadataToken, genericTypeArguments, genericMethodArguments);
+			return ResolveType (this, m_pData,  metadataToken, genericTypeArguments, genericMethodArguments);
 		}
 
 		internal static Type ResolveType (Module module, IntPtr monoModule, int metadataToken, Type [] genericTypeArguments, Type [] genericMethodArguments) {
@@ -301,7 +301,7 @@ namespace System.Reflection {
 		public
 		override
 		byte[] ResolveSignature (int metadataToken) {
-			return ResolveSignature (this, _impl, metadataToken);
+			return ResolveSignature (this, m_pData, metadataToken);
 		}
 
 		internal static byte[] ResolveSignature (Module module, IntPtr monoModule, int metadataToken) {
@@ -339,7 +339,7 @@ namespace System.Reflection {
 		public override
 		Type[] GetTypes() 
 		{
-			return InternalGetTypes (_impl);
+			return InternalGetTypes (m_pData);
 		}
 
 		public override IList<CustomAttributeData> GetCustomAttributesData () {
@@ -353,14 +353,14 @@ namespace System.Reflection {
 
 		internal IntPtr MonoModule {
 			get {
-				return _impl;
+				return m_pData;
 			}
 		}
 
 		internal override Guid GetModuleVersionId ()
 		{
 			var guid = new byte [16];
-			GetGuidInternal (_impl, guid);
+			GetGuidInternal (m_pData, guid);
 			return new Guid (guid);
 		}
 

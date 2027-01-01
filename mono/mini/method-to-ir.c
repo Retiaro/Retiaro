@@ -16,6 +16,7 @@
 #include <glib.h>
 #include <mono/utils/mono-compiler.h>
 #include "mini.h"
+#include "mini-clrjit.h"
 
 #ifndef DISABLE_JIT
 
@@ -4256,6 +4257,9 @@ mono_method_check_inlining (MonoCompile *cfg, MonoMethod *method)
 	if (cfg->inline_depth > 10)
 		return FALSE;
 
+	if (!mini_clrjit_can_inline (method))
+		return FALSE;
+
 	if (!mono_method_get_header_summary (method, &header))
 		return FALSE;
 
@@ -6721,7 +6725,7 @@ mono_method_to_ir (MonoCompile *cfg, MonoMethod *method, MonoBasicBlock *start_b
 	dont_verify_stloc |= method->wrapper_type == MONO_WRAPPER_NATIVE_TO_MANAGED;
 	dont_verify_stloc |= method->wrapper_type == MONO_WRAPPER_STELEMREF;
 
-	if (cfg->reordered_il && cfg->method == method)
+	if ((cfg->reordered_il || cfg->has_method_header) && cfg->method == method)
 		header = cfg->header;
 	else
 		header = mono_method_get_header_checked (method, cfg->error);

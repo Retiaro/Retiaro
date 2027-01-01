@@ -140,6 +140,11 @@ struct MonoJitTlsData {
 #if defined(TARGET_WIN32)
 	MonoContext stack_restore_ctx;
 #endif
+
+#ifdef HOST_WIN32
+	/* The methods that the replacement of the compiler in clrjit.dll is compiling, and the one it can compile now */
+	struct _MiniClrJitContext *clrjit_stack, *clrjit_context;
+#endif
 };
 
 #define MONO_LMFEXT_DEBUGGER_INVOKE 1

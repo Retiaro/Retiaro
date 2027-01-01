@@ -504,6 +504,8 @@ common_sources = \
 	intrinsics.c \
 	mini-profiler.c	\
 	il-reorder.c	\
+	mini-clrjit.h	\
+	mini-clrjit.c	\
 	interp-stubs.c \
 	llvmonly-runtime.h \
 	llvmonly-runtime.c \

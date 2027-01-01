@@ -79,6 +79,7 @@
 #include "mini-llvm.h"
 #include "aot-runtime.h"
 #include "mini-runtime.h"
+#include "mini-clrjit.h"
 #include "interp/interp.h"
 
 #ifdef TARGET_ARM
@@ -1984,6 +1985,14 @@ handle_exception_first_pass (MonoContext *ctx, MonoObject *obj, gint32 *out_filt
 			free_stack = 0xffffff;
 		}
 
+		if (method->wrapper_type == MONO_WRAPPER_NATIVE_TO_MANAGED && mini_clrjit_catches_exception (lmf)) {
+			setup_stack_trace (mono_ex, &dynamic_methods, trace_ips, FALSE);
+			g_list_free (trace_ips);
+			*last_mono_wrapper_runtime_invoke = FALSE;
+			*catch_frame = frame;
+			return MONO_FIRST_PASS_CALLBACK_TO_NATIVE;
+		}
+
 		if (method->wrapper_type == MONO_WRAPPER_NATIVE_TO_MANAGED && ftnptr_eh_callback) {
 			result = MONO_FIRST_PASS_CALLBACK_TO_NATIVE;
 		}
@@ -2432,6 +2441,18 @@ mono_handle_exception_internal (MonoContext *ctx, MonoObject *obj, gboolean resu
 			free_stack = (guint8*)(MONO_CONTEXT_GET_SP (ctx)) - (guint8*)(MONO_CONTEXT_GET_SP (&initial_ctx));
 		} else {
 			free_stack = 0xffffff;
+		}
+
+		if (method->wrapper_type == MONO_WRAPPER_NATIVE_TO_MANAGED && mini_clrjit_catches_exception (lmf)) {
+			if (jit_tls->handler_block && MONO_CONTEXT_GET_BP (ctx) > MONO_CONTEXT_GET_BP (&jit_tls->handler_block_context)) {
+				jit_tls->handler_block = NULL;
+				mono_thread_resume_interruption (TRUE);
+			}
+			mini_clrjit_catch_exception (obj, ctx);
+			mono_set_lmf (lmf);
+			if (obj == (MonoObject *)domain->stack_overflow_ex)
+				jit_tls->handling_stack_ovf = FALSE;
+			return 0;
 		}
 
 		if (method->wrapper_type == MONO_WRAPPER_NATIVE_TO_MANAGED && ftnptr_eh_callback) {

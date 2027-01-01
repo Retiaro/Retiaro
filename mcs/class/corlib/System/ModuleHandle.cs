@@ -42,34 +42,34 @@ namespace System
 	[ComVisible (true)]
 	public struct ModuleHandle
 	{
-		IntPtr value;
+		RuntimeModule m_ptr;
 
-		public static readonly ModuleHandle EmptyHandle = new ModuleHandle (IntPtr.Zero);
+		public static readonly ModuleHandle EmptyHandle = new ModuleHandle (null);
 
-		internal ModuleHandle (IntPtr v)
+		internal ModuleHandle (RuntimeModule module)
 		{
-			value = v;
+			m_ptr = module;
 		}
 
 		internal IntPtr Value {
 			get {
-				return value;
+				return m_ptr == null ? IntPtr.Zero : m_ptr.m_pData;
 			}
 		}
 
 		public int MDStreamVersion { 
 			get {
-				if (value == IntPtr.Zero)
+				if (Value == IntPtr.Zero)
 					throw new ArgumentNullException (String.Empty, "Invalid handle");
-				return RuntimeModule.GetMDStreamVersion (value);
+				return RuntimeModule.GetMDStreamVersion (Value);
 			}
 		}
 
 		internal void GetPEKind (out PortableExecutableKinds peKind, out ImageFileMachine machine)
 		{
-			if (value == IntPtr.Zero)
+			if (Value == IntPtr.Zero)
 				throw new ArgumentNullException (String.Empty, "Invalid handle");
-			RuntimeModule.GetPEKind (value, out peKind, out machine);
+			RuntimeModule.GetPEKind (Value, out peKind, out machine);
 		}
 
 		public RuntimeFieldHandle ResolveFieldHandle (int fieldToken)
@@ -102,11 +102,11 @@ namespace System
 													RuntimeTypeHandle[] typeInstantiationContext,
 													RuntimeTypeHandle[] methodInstantiationContext) {
 			ResolveTokenError error;
-			if (value == IntPtr.Zero)
+			if (Value == IntPtr.Zero)
 				throw new ArgumentNullException (String.Empty, "Invalid handle");
-			IntPtr res = RuntimeModule.ResolveTypeToken (value, typeToken, ptrs_from_handles (typeInstantiationContext), ptrs_from_handles (methodInstantiationContext), out error);
+			IntPtr res = RuntimeModule.ResolveTypeToken (Value, typeToken, ptrs_from_handles (typeInstantiationContext), ptrs_from_handles (methodInstantiationContext), out error);
 			if (res == IntPtr.Zero)
-				throw new TypeLoadException (String.Format ("Could not load type '0x{0:x}' from assembly '0x{1:x}'", typeToken, value.ToInt64 ()));
+				throw new TypeLoadException (String.Format ("Could not load type '0x{0:x}' from assembly '0x{1:x}'", typeToken, Value.ToInt64 ()));
 			else
 				return new RuntimeTypeHandle (res);
 		}			
@@ -115,11 +115,11 @@ namespace System
 														RuntimeTypeHandle[] typeInstantiationContext,
 														RuntimeTypeHandle[] methodInstantiationContext) {
 			ResolveTokenError error;
-			if (value == IntPtr.Zero)
+			if (Value == IntPtr.Zero)
 				throw new ArgumentNullException (String.Empty, "Invalid handle");
-			IntPtr res = RuntimeModule.ResolveMethodToken (value, methodToken, ptrs_from_handles (typeInstantiationContext), ptrs_from_handles (methodInstantiationContext), out error);
+			IntPtr res = RuntimeModule.ResolveMethodToken (Value, methodToken, ptrs_from_handles (typeInstantiationContext), ptrs_from_handles (methodInstantiationContext), out error);
 			if (res == IntPtr.Zero)
-				throw new Exception (String.Format ("Could not load method '0x{0:x}' from assembly '0x{1:x}'", methodToken, value.ToInt64 ()));
+				throw new Exception (String.Format ("Could not load method '0x{0:x}' from assembly '0x{1:x}'", methodToken, Value.ToInt64 ()));
 			else
 				return new RuntimeMethodHandle (res);
 		}			
@@ -128,11 +128,11 @@ namespace System
 													  RuntimeTypeHandle[] typeInstantiationContext,
 													  RuntimeTypeHandle[] methodInstantiationContext) {
 			ResolveTokenError error;
-			if (value == IntPtr.Zero)
+			if (Value == IntPtr.Zero)
 				throw new ArgumentNullException (String.Empty, "Invalid handle");
-			IntPtr res = RuntimeModule.ResolveFieldToken (value, fieldToken, ptrs_from_handles (typeInstantiationContext), ptrs_from_handles (methodInstantiationContext), out error);
+			IntPtr res = RuntimeModule.ResolveFieldToken (Value, fieldToken, ptrs_from_handles (typeInstantiationContext), ptrs_from_handles (methodInstantiationContext), out error);
 			if (res == IntPtr.Zero)
-				throw new Exception (String.Format ("Could not load field '0x{0:x}' from assembly '0x{1:x}'", fieldToken, value.ToInt64 ()));
+				throw new Exception (String.Format ("Could not load field '0x{0:x}' from assembly '0x{1:x}'", fieldToken, Value.ToInt64 ()));
 			else
 				return new RuntimeFieldHandle (res);
 		}			
@@ -157,18 +157,18 @@ namespace System
 			if (obj == null || GetType () != obj.GetType ())
 				return false;
 
-			return value == ((ModuleHandle)obj).Value;
+			return Value == ((ModuleHandle)obj).Value;
 		}
 
 		[ReliabilityContractAttribute (Consistency.WillNotCorruptState, Cer.Success)]
 		public bool Equals (ModuleHandle handle)
 		{
-			return value == handle.Value;
+			return Value == handle.Value;
 		}
 
 		public override int GetHashCode ()
 		{
-			return value.GetHashCode ();
+			return Value.GetHashCode ();
 		}
 
 		public static bool operator == (ModuleHandle left, ModuleHandle right)

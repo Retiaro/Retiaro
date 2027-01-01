@@ -1506,6 +1506,9 @@ mono_method_has_no_body (MonoMethod *method);
 MonoMethodHeader*
 mono_method_get_header_internal (MonoMethod *method, MonoError *error);
 
+MonoMethodHeader*
+mono_method_inflate_header (MonoMethod *method, MonoMethodHeader *header, MonoError *error);
+
 MonoType*
 mono_class_find_enum_basetype (MonoClass *klass, MonoError *error);
 

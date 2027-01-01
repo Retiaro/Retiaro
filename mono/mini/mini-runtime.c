@@ -97,6 +97,7 @@
 #include "debugger-agent.h"
 #include "lldb.h"
 #include "mini-runtime.h"
+#include "mini-clrjit.h"
 #include "interp/interp.h"
 
 #include "mono/metadata/icall-signatures.h"
@@ -2541,6 +2542,7 @@ mono_jit_compile_method_with_opt (MonoMethod *method, guint32 opt, gboolean jit_
 	MonoJitICallInfo *callinfo = NULL;
 	WrapperInfo *winfo = NULL;
 	gboolean use_interp = FALSE;
+	gboolean class_inited = FALSE;
 
 	error_init (error);
 
@@ -2599,6 +2601,10 @@ mono_jit_compile_method_with_opt (MonoMethod *method, guint32 opt, gboolean jit_
 		}
 	}
 
+	/* The initializer of a module runs before its first method is compiled */
+	if (method->wrapper_type == MONO_WRAPPER_NONE && !mono_runtime_run_module_cctor (m_class_get_image (method->klass), target_domain, error))
+		return NULL;
+
 lookup_start:
 	info = lookup_method (target_domain, method);
 	if (info) {
@@ -2611,7 +2617,7 @@ lookup_start:
 			if (!is_ok (error))
 				return NULL;
 			g_assert (vtable);
-			if (!mono_runtime_class_init_full (vtable, error))
+			if (!class_inited && !mono_runtime_class_init_full (vtable, error))
 				return NULL;
 
 			code = MINI_ADDR_TO_FTNPTR (info->code_start);
@@ -2700,9 +2706,21 @@ lookup_start:
 			return NULL;
 		}
 
+		/* An explicit static constructor runs before the methods of its class are compiled. It can compile METHOD too. */
+		if (!class_inited && method->wrapper_type == MONO_WRAPPER_NONE && !(mono_class_get_flags (method->klass) & TYPE_ATTRIBUTE_BEFORE_FIELD_INIT)) {
+			MonoVTable *vtable = mono_class_vtable_checked (target_domain, method->klass, error);
+			return_val_if_nok (error, NULL);
+			class_inited = TRUE;
+			if (!vtable->initialized) {
+				if (!mono_runtime_class_init_full (vtable, error))
+					return NULL;
+				goto lookup_start;
+			}
+		}
+
 		if (wait_or_register_method_to_compile (method, target_domain))
 			goto lookup_start;
-		code = mono_jit_compile_method_inner (method, target_domain, opt, error);
+		code = mono_jit_compile_method_inner (method, target_domain, opt, class_inited, error);
 		unregister_method_for_compile (method, target_domain);
 	}
 	if (!is_ok (error))
@@ -4640,6 +4658,8 @@ mini_init (const char *filename, const char *runtime_version)
 	MONO_PROFILER_RAISE (runtime_initialized, ());
 
 	MONO_VES_INIT_END ();
+
+	mini_clrjit_init ();
 
 	return domain;
 }
