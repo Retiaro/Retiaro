@@ -3504,10 +3504,17 @@ ves_icall_RuntimeMethodInfo_GetGenericMethodDefinition (MonoReflectionMethodHand
 
 
 MonoBoolean
-ves_icall_RuntimeMethodInfo_get_IsGenericMethod (MonoReflectionMethodHandle ref_method, MonoError *erro)
+ves_icall_RuntimeMethodInfo_get_IsGenericMethod (MonoReflectionMethodHandle ref_method, MonoError *error)
 {
 	MonoMethod *method = MONO_HANDLE_GETVAL (ref_method, method);
-	return mono_method_signature_internal (method)->generic_param_count != 0;
+	MonoMethodSignature *sig = mono_method_signature_checked (method, error);
+	if (!sig) {
+		/* A type of the signature is missing */
+		mono_error_cleanup (error);
+		error_init_reuse (error);
+		return method->is_inflated ? ((MonoMethodInflated*)method)->declaring->is_generic : method->is_generic;
+	}
+	return sig->generic_param_count != 0;
 }
 
 MonoBoolean
@@ -3567,11 +3574,11 @@ ves_icall_RuntimeMethodInfo_GetGenericArguments (MonoReflectionMethodHandle ref_
 		}
 	}
 
-	int count = mono_method_signature_internal (method)->generic_param_count;
+	MonoGenericContainer *container = mono_method_get_generic_container (method);
+	int count = container && container->is_method ? container->type_argc : 0;
 	MonoArrayHandle res = mono_array_new_handle (domain, mono_defaults.systemtype_class, count, error);
 	return_val_if_nok (error, NULL_HANDLE_ARRAY);
 
-	MonoGenericContainer *container = mono_method_get_generic_container (method);
 	for (int i = 0; i < count; i++) {
 		if (!set_array_generic_argument_handle_gparam (domain, container, i, res, error))
 			break;
@@ -3594,7 +3601,7 @@ ves_icall_InternalInvoke (MonoReflectionMethodHandle method_handle, MonoObjectHa
 	 * greater flexibility.
 	 */
 	MonoMethod *m = method->method;
-	MonoMethodSignature* const sig = mono_method_signature_internal (m);
+	MonoMethodSignature* const sig = mono_method_signature_checked (m, error);
 	MonoImage *image = NULL;
 	int pcount = 0;
 	void *obj = this_arg;
@@ -3606,6 +3613,7 @@ ves_icall_InternalInvoke (MonoReflectionMethodHandle method_handle, MonoObjectHa
 	MonoException *exception = NULL;
 
 	*MONO_HANDLE_REF (exception_out) = NULL;
+	goto_if_nok (error, return_null);
 
 	if (mono_security_core_clr_enabled () &&
 	    !mono_security_core_clr_ensure_reflection_access_method (m, error)) {
@@ -3864,10 +3872,13 @@ ves_icall_InternalExecute (MonoReflectionMethodHandle method_handle, MonoObjectH
 
 	MonoDomain *domain = mono_object_domain (method); 
 	MonoMethod *m = method->method;
-	MonoMethodSignature *sig = mono_method_signature_internal (m);
+	MonoMethodSignature *sig = mono_method_signature_checked (m, error);
 	MonoArray *out_args;
 	MonoObject *result;
 	int i, j, outarg_count = 0;
+
+	if (!sig)
+		return null_handle;
 
 	if (m->klass == mono_defaults.object_class) {
 
@@ -4593,7 +4604,8 @@ property_accessor_override (MonoMethod *method1, MonoMethod *method2)
 			method2 = ((MonoMethodInflated*) method2)->declaring;
 	}
 
-	return mono_metadata_signature_equal (mono_method_signature_internal (method1), mono_method_signature_internal (method2));
+	gboolean failed;
+	return mono_class_method_signature_equal (method1, method2, &failed);
 }
 
 static gboolean
@@ -6803,7 +6815,8 @@ ves_icall_System_Delegate_CreateDelegate_internal (MonoReflectionTypeHandle ref_
 	MonoType *type = MONO_HANDLE_GETVAL (ref_type, type);
 	MonoClass *delegate_class = mono_class_from_mono_type_internal (type);
 	MonoMethod *method = MONO_HANDLE_GETVAL (info, method);
-	MonoMethodSignature *sig = mono_method_signature_internal (method);
+	MonoMethodSignature *sig = mono_method_signature_checked (method, error);
+	return_val_if_nok (error, NULL_HANDLE);
 
 	mono_class_init_checked (delegate_class, error);
 	return_val_if_nok (error, NULL_HANDLE);
@@ -7775,6 +7788,8 @@ ves_icall_System_IO_DriveInfo_GetDiskFreeSpace (const gunichar2 *path_name, gint
 gpointer
 ves_icall_RuntimeMethodHandle_GetFunctionPointer (MonoMethod *method, MonoError *error)
 {
+	mono_method_signature_checked (method, error);
+	return_val_if_nok (error, NULL);
 	return mono_compile_method_checked (method, error);
 }
 
@@ -8390,15 +8405,15 @@ ves_icall_RuntimeParameterInfo_GetTypeModifiers (MonoReflectionTypeHandle rt, Mo
 }
 
 static MonoType*
-get_property_type (MonoProperty *prop)
+get_property_type (MonoProperty *prop, MonoError *error)
 {
 	MonoMethodSignature *sig;
 	if (prop->get) {
-		sig = mono_method_signature_internal (prop->get);
-		return sig->ret;
+		sig = mono_method_signature_checked (prop->get, error);
+		return sig ? sig->ret : NULL;
 	} else if (prop->set) {
-		sig = mono_method_signature_internal (prop->set);
-		return sig->params [sig->param_count - 1];
+		sig = mono_method_signature_checked (prop->set, error);
+		return sig ? sig->params [sig->param_count - 1] : NULL;
 	}
 	return NULL;
 }
@@ -8408,7 +8423,7 @@ ves_icall_RuntimePropertyInfo_GetTypeModifiers (MonoReflectionPropertyHandle pro
 {
 	error_init (error);
 	MonoProperty *prop = MONO_HANDLE_GETVAL (property, property);
-	MonoType *type = get_property_type (prop);
+	MonoType *type = get_property_type (prop, error);
 
 	if (!type)
 		return NULL_HANDLE_ARRAY;
@@ -8444,7 +8459,8 @@ ves_icall_property_info_get_default_value (MonoReflectionPropertyHandle property
 
 	MonoType blob_type;
 	MonoProperty *prop = property->property;
-	MonoType *type = get_property_type (prop);
+	MonoType *type = get_property_type (prop, error);
+	return_val_if_nok (error, NULL_HANDLE);
 	MonoDomain *domain = mono_object_domain (property);
 	MonoTypeEnum def_type;
 	const char *def_value;

@@ -2746,7 +2746,8 @@ cominterop_get_ccw_method (MonoClass *iface, MonoMethod *method, MonoError *erro
 	MonoMarshalSpec ** mspecs;
 	MonoMethod *wrapper_method, *adjust_method;
 	MonoMethodSignature* sig_adjusted;
-	MonoMethodSignature* sig = mono_method_signature_internal (method);
+	MonoMethodSignature* sig = mono_method_signature_checked (method, error);
+	return_val_if_nok (error, NULL);
 	gboolean const preserve_sig = (method->iflags & METHOD_IMPL_ATTRIBUTE_PRESERVE_SIG) != 0;
 	EmitMarshalContext m;
 

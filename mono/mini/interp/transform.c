@@ -2677,7 +2677,8 @@ interp_transform_call (TransformData *td, MonoMethod *method, MonoMethod *target
 		} else {
 			target_method = interp_get_method (method, token, image, generic_context, error);
 			return_val_if_nok (error, FALSE);
-			csignature = mono_method_signature_internal (target_method);
+			csignature = mono_method_signature_checked (target_method, error);
+			return_val_if_nok (error, FALSE);
 
 			if (generic_context) {
 				csignature = mono_inflate_generic_signature (csignature, generic_context, error);
@@ -2687,7 +2688,8 @@ interp_transform_call (TransformData *td, MonoMethod *method, MonoMethod *target
 			}
 		}
 	} else {
-		csignature = mono_method_signature_internal (target_method);
+		csignature = mono_method_signature_checked (target_method, error);
+		return_val_if_nok (error, FALSE);
 	}
 
 	if (check_visibility && target_method && !mono_method_can_access_method (method, target_method))
@@ -5177,7 +5179,8 @@ generate_code (TransformData *td, MonoMethod *method, MonoMethodHeader *header, 
 			m = interp_get_method (method, token, image, generic_context, error);
 			goto_if_nok (error, exit);
 
-			csignature = mono_method_signature_internal (m);
+			csignature = mono_method_signature_checked (m, error);
+			goto_if_nok (error, exit);
 			klass = m->klass;
 
 			if (!mono_class_init_internal (klass)) {
@@ -6795,6 +6798,8 @@ generate_code (TransformData *td, MonoMethod *method, MonoMethodHeader *header, 
 				MonoMethod *m;
 				token = read32 (td->ip + 1);
 				m = interp_get_method (method, token, image, generic_context, error);
+				goto_if_nok (error, exit);
+				mono_method_signature_checked (m, error);
 				goto_if_nok (error, exit);
 
 				if (!mono_method_can_access_method (method, m))
