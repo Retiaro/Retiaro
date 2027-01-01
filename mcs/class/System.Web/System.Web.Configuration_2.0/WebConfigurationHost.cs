@@ -69,7 +69,7 @@ namespace System.Web.Configuration
 			string path = virtualPath;
 			if (path [0] == '~')
 				path = path.Length > 2 ? UrlUtils.Combine (HttpRuntime.AppDomainAppVirtualPath, path.Substring (2)) : TrimVirtualPath (HttpRuntime.AppDomainAppVirtualPath);
-			path = UrlUtils.Canonic ("/" + path).Trim ('/');
+			path = VirtualPathUtility.Normalize ("/" + path).Trim ('/');
 			return path.Length == 0 ? SitePath : SitePath + "/" + path;
 		}
 
@@ -210,7 +210,7 @@ namespace System.Web.Configuration
 			if (path == null || IsAboveApplication (configPath) || path.Length == appVirtualPath.Length)
 				return true;
 			string file = GetStreamName (configPath);
-			return file != null && (designTime ? Directory.Exists (Path.GetDirectoryName (file)) : File.Exists (file));
+			return file != null && Directory.Exists (Path.GetDirectoryName (file));
 		}
 
 		public override bool IsDefinitionAllowed (string configPath, ConfigurationAllowDefinition allowDefinition,
