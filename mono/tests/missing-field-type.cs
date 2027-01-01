@@ -1,6 +1,6 @@
 /*
- * A class can be used when the type of one of its reference fields can't be loaded.
- * Only the code which uses the field fails. missing-field-type-lib.dll does not have the
+ * A class can be used when a reference type of one of its fields or virtual methods can't be
+ * loaded. Only the code which uses the field or the method fails. missing-field-type-lib.dll does not have the
  * types, missing-field-type-gone.dll does not exist when the test runs.
  * All the tests pass on .NET Framework 4.8.1.
  */
@@ -11,11 +11,16 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Remoting.Messaging;
+using System.Runtime.Remoting.Proxies;
 using System.Runtime.Serialization;
 using System.Threading;
 
 using GoneClass = gone::MissingClass;
 using GoneLayout = gone::MissingLayout;
+using GoneStruct = gone::MissingStruct;
+using GoneNested1 = gone::MissingOuter1.Nested;
+using GoneNested2 = gone::MissingOuter2.Nested;
 
 [Serializable]
 public class Instance {
@@ -149,6 +154,144 @@ public class LateGeneric<T> {
 	public T value;
 }
 
+public interface IMethods {
+	MissingClass Return (string s);
+	int Overload (int i);
+	int Overload (MissingClass a);
+	int Overload (MissingLayout a);
+	int Behind (MissingStruct [] a, List<MissingEnum> b, ref MissingStruct c);
+	T Generic<T> (T a, MissingClass b);
+	MissingClass Property { get; set; }
+	int Value ();
+}
+
+public class Methods : IMethods {
+	public MissingClass Return (string s) { return null; }
+	public int Overload (MissingLayout a) { return 1; }
+	public int Overload (MissingClass a) { return 2; }
+	public int Overload (int i) { return i; }
+	public int Behind (MissingStruct [] a, List<MissingEnum> b, ref MissingStruct c) { return 3; }
+	public T Generic<T> (T a, MissingClass b) { return a; }
+	public MissingClass Property { get; set; }
+	public int Value () { return 11; }
+}
+
+public class ExplicitMethods : Methods, IMethods {
+	MissingClass IMethods.Return (string s) { return null; }
+	int IMethods.Value () { return 12; }
+}
+
+public abstract class AbstractMethods<T> {
+	public abstract MissingClass Return (T t);
+	public virtual int Value (MissingClass a) { return 1; }
+	public virtual int Value () { return 2; }
+}
+
+public class OverrideMethods : AbstractMethods<string> {
+	public override MissingClass Return (string t) { return null; }
+	public override int Value (MissingClass a) { return 3; }
+	public override int Value () { return 13; }
+}
+
+public interface IGenericMethods<T> {
+	MissingClass Return (T t, List<T> l);
+	int Value ();
+}
+
+public class GenericMethods<T> : IGenericMethods<T> {
+	public MissingClass Return (T t, List<T> l) { return null; }
+	public int Value () { return 14; }
+}
+
+public interface IStructMethod {
+	void Method (MissingStruct a);
+	int Value ();
+}
+
+public class StructMethod : IStructMethod {
+	public void Method (MissingStruct a) {}
+	public int Value () { return 16; }
+}
+
+public interface ILateMethods {
+	int Overload (GoneLayout a);
+	int Overload (GoneClass a);
+	GoneClass Return ();
+	int Value ();
+}
+
+public class LateMethods : ILateMethods {
+	public GoneClass Return () { return new GoneClass (); }
+	public int Overload (GoneClass a) { return 1; }
+	public int Overload (GoneLayout a) { return 2; }
+	public int Value () { return 15; }
+}
+
+public interface IManyMethods {
+	GoneClass A (GoneClass a);
+	void B (GoneClass a);
+	void C (GoneClass a);
+	int Value ();
+}
+
+public class ManyMethods : IManyMethods {
+	public GoneClass A (GoneClass a) { return a; }
+	public void B (GoneClass a) {}
+	public void C (GoneClass a) {}
+	public int Value () { return 20; }
+}
+
+public class Remote : MarshalByRefObject {
+	public virtual MissingClass Return () { return null; }
+	public virtual int Value () { return 1; }
+}
+
+public class LateRemote : MarshalByRefObject {
+	public virtual int Method (GoneClass a) { return 1; }
+}
+
+public class RemoteProxy : RealProxy {
+	public RemoteProxy () : base (typeof (Remote)) {}
+	public RemoteProxy (Type type) : base (type) {}
+	public override IMessage Invoke (IMessage m) { return new ReturnMessage (17, null, 0, null, (IMethodCallMessage) m); }
+}
+
+public interface IGoneStructMethod {
+	void Method (GoneStruct a);
+	int Value ();
+}
+
+public class GoneStructMethod : IGoneStructMethod {
+	public void Method (GoneStruct a) {}
+	public int Value () { return 1; }
+}
+
+public interface INestedMethods {
+	int Method (GoneNested1 a);
+	int Method (GoneNested2 a);
+	int Value ();
+}
+
+public class NestedMethods : INestedMethods {
+	public virtual int Method (GoneNested1 a) { return 1; }
+	public virtual int Method (GoneNested2 a) { return 2; }
+	public virtual int Value () { return 3; }
+}
+
+public class NestedOverride : NestedMethods {
+	public override int Method (GoneNested2 a) { return 4; }
+	public override int Value () { return 5; }
+}
+
+public class StructMethodBase {
+	public virtual int Method (GoneStruct a) { return 1; }
+}
+
+/* First used when the assembly can be found */
+public class LateStructMethod : StructMethodBase {
+	public override int Method (GoneStruct a) { return 2; }
+}
+
 public class MissingFieldTypeTests {
 	const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 	static bool found;
@@ -262,6 +405,41 @@ public class MissingFieldTypeTests {
 		return 0;
 	}
 
+	public static int test_11_interface_method () { return ((IMethods) new Methods ()).Value (); }
+	public static int test_5_interface_overload () { return ((IMethods) new Methods ()).Overload (5); }
+	public static int test_12_explicit_interface_method () { return ((IMethods) new ExplicitMethods ()).Value (); }
+	public static int test_13_override () { return ((AbstractMethods<string>) new OverrideMethods ()).Value (); }
+	public static int test_14_generic_interface_method () { return ((IGenericMethods<int>) new GenericMethods<int> ()).Value (); }
+	public static int test_14_generic_interface_method_shared () { return ((IGenericMethods<string>) new GenericMethods<string> ()).Value (); }
+
+	public static int test_16_struct_method () { return ((IStructMethod) new StructMethod ()).Value (); }
+
+	public static int test_17_proxy () { return ((Remote) new RemoteProxy ().GetTransparentProxy ()).Value (); }
+
+	public static int test_5_nested_overloads () { return ((INestedMethods) new NestedOverride ()).Value (); }
+
+	public static int test_0_delegate ()
+	{
+		if (!Throws<TypeLoadException> (() => { Func<string, object> f = new Methods ().Return; }))
+			return 1;
+		if (!Throws<TypeLoadException> (() => { Func<string, object> f = ((IMethods) new Methods ()).Return; }))
+			return 2;
+		return typeof (Methods).GetMethod ("Return").IsGenericMethod ? 3 : 0;
+	}
+
+	public static int test_0_method_call ()
+	{
+		if (!Throws<TypeLoadException> (() => ((IMethods) new Methods ()).Return ("")))
+			return 1;
+		if (!Throws<TypeLoadException> (() => new Methods ().Return ("")))
+			return 2;
+		if (!Throws<TypeLoadException> (() => ((AbstractMethods<string>) new OverrideMethods ()).Return ("")))
+			return 4;
+		if (!Throws<TypeLoadException> (() => ((IGenericMethods<string>) new GenericMethods<string> ()).Return ("", null)))
+			return 5;
+		return typeof (Methods).GetMethods (All | BindingFlags.DeclaredOnly).Length == 9 ? 0 : 6;
+	}
+
 	/* The size of these fields is not known, the class can't be loaded. */
 	public static int test_0_struct_field () { return Throws<TypeLoadException> (() => new StructField ().value++) ? 0 : 1; }
 	public static int test_0_static_struct_field () { return Throws<TypeLoadException> (() => new StaticStructField ().value++) ? 0 : 1; }
@@ -276,23 +454,44 @@ public class MissingFieldTypeTests {
 	}
 
 	static object NewLate () { return new Late (); }
+	static object NewManyMethods () { return new ManyMethods (); }
+	static int CallRemote (LateRemote r) { return r.Method (null); }
+	static int CallRemoteAgain (LateRemote r) { return r.Method (null); }
 
 	/* The assembly is found after the class was loaded and used. */
 	public static int test_0_late ()
 	{
+		if (!Throws<ArgumentException> (() => Marshal.SizeOf (typeof (Marshaled))) || !Throws<ArgumentException> (() => Marshal.SizeOf (typeof (Outer))))
+			return 19;
 		var old = (Late) NewLate ();
+		if (((ILateMethods) new LateMethods ()).Value () != 15)
+			return 15;
+		if (!Throws<FileNotFoundException> (() => ((ILateMethods) new LateMethods ()).Return ()))
+			return 16;
 		if (typeof (LateGeneric<int>).GetFields ().Length != 2)
 			return 10;
 		if (!Throws<FileNotFoundException> (() => new Late ().Store ()))
 			return 1;
 		if (!Throws<FileNotFoundException> (() => typeof (Late).GetField ("gone").FieldType.ToString ()))
 			return 2;
+		if (!GoneStructFails (() => ((IGoneStructMethod) new GoneStructMethod ()).Value ()))
+			return 18;
 		AppDomain.CurrentDomain.AssemblyResolve += Resolve;
 		if (!Throws<FileNotFoundException> (() => new Late ().Store ()))
 			return 3;
 		if (requests == 0)
 			return 4;
+		int before = requests;
+		if (((IManyMethods) NewManyMethods ()).Value () != 20 || requests != before)
+			return 20;
+		var remote = (LateRemote) new RemoteProxy (typeof (LateRemote)).GetTransparentProxy ();
+		if (!Throws<FileNotFoundException> (() => CallRemote (remote)))
+			return 21;
 		found = true;
+		if (CallLateStruct () != 2)
+			return 23;
+		if (CallRemote (remote) != 17 || CallRemoteAgain (remote) != 17)
+			return 22;
 
 		int errors = 0;
 		var threads = new Thread [8];
@@ -315,6 +514,8 @@ public class MissingFieldTypeTests {
 
 		if (old.Store () != "stored 7")
 			return 6;
+		if (!LateMethodCalls (new LateMethods ()))
+			return 17;
 		GC.Collect ();
 		if (old.Load () != "loaded 7" || old.before + old.after != 3)
 			return 7;
@@ -333,6 +534,23 @@ public class MissingFieldTypeTests {
 			return 13;
 		Marshal.FreeHGlobal (p);
 		return LateGC () ? 0 : 14;
+	}
+
+	static int CallLateStruct () { return ((StructMethodBase) new LateStructMethod ()).Method (new GoneStruct ()); }
+
+	static bool LateMethodCalls (ILateMethods m)
+	{
+		return m.Overload ((GoneClass) null) == 1 && m.Overload ((GoneLayout) null) == 2 && m.Return ().N == 7 && typeof (LateMethods).GetMethod ("Return").ReturnType.Name == "MissingClass";
+	}
+
+	/* The type of the exception is not the same on .NET Framework */
+	static bool GoneStructFails (Func<int> f)
+	{
+		try {
+			return f () == 0;
+		} catch (Exception e) {
+			return e is FileNotFoundException || e is TypeLoadException;
+		}
 	}
 
 	static bool LateGC ()

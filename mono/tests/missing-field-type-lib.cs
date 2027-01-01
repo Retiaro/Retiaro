@@ -29,6 +29,16 @@ public class MissingGeneric<T> {
 
 public delegate int MissingDelegate (int i);
 
+public class MissingOuter1 {
+	public class Nested {
+	}
+}
+
+public class MissingOuter2 {
+	public class Nested {
+	}
+}
+
 [StructLayout (LayoutKind.Sequential)]
 public class MissingLayout {
 	public int A = 1, B = 2, C = 3, D = 4;
