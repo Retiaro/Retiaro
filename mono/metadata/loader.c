@@ -1965,7 +1965,9 @@ mono_method_signature_checked_slow (MonoMethod *m, MonoError *error)
 	if (m->is_inflated) {
 		MonoMethodInflated *imethod = (MonoMethodInflated *) m;
 		/* the lock is recursive */
-		signature = mono_method_signature_internal (imethod->declaring);
+		signature = mono_method_signature_checked (imethod->declaring, error);
+		if (!signature)
+			return NULL;
 		signature = inflate_generic_signature_checked (m_class_get_image (imethod->declaring->klass), signature, mono_method_get_context (m), error);
 		if (!is_ok (error))
 			return NULL;

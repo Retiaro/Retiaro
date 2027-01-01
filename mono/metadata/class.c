@@ -1201,15 +1201,12 @@ mono_class_inflate_generic_method_full_checked (MonoMethod *method, MonoClass *k
 
 	UnlockedAdd (&mono_inflated_methods_size,  sizeof (MonoMethodInflated));
 
-	sig = mono_method_signature_internal (method);
-	if (!sig) {
-		char *name = mono_type_get_full_name (method->klass);
-		mono_error_set_bad_image (error, mono_method_get_image (method), "Could not resolve signature of method %s:%s", name, method->name);
-		g_free (name);
-		goto fail;
-	}
+	/* The signature can have a type which is missing, its users report the error */
+	ERROR_DECL (sig_error);
+	sig = mono_method_signature_checked (method, sig_error);
+	mono_error_cleanup (sig_error);
 
-	if (sig->pinvoke) {
+	if (sig ? sig->pinvoke : ((method->iflags & METHOD_IMPL_ATTRIBUTE_INTERNAL_CALL) || (method->flags & METHOD_ATTRIBUTE_PINVOKE_IMPL))) {
 		memcpy (&iresult->method.pinvoke, method, sizeof (MonoMethodPInvoke));
 	} else {
 		memcpy (&iresult->method.method, method, sizeof (MonoMethod));
@@ -5811,7 +5808,7 @@ mono_class_get_method_from_name_checked (MonoClass *klass, const char *name,
 
 			if (method->name[0] == name [0] && 
 				!strcmp (name, method->name) &&
-				(param_count == -1 || mono_method_signature_internal (method)->param_count == param_count) &&
+				(param_count == -1 || (mono_method_signature_internal (method) && mono_method_signature_internal (method)->param_count == param_count)) &&
 				((method->flags & flags) == flags)) {
 				res = method;
 				break;
