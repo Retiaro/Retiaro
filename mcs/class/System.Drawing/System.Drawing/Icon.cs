@@ -114,6 +114,7 @@ namespace System.Drawing
 		private IconDir	iconDir;
 		private ushort id;
 		private ImageData [] imageData;
+		private byte [] iconData;
 		private bool undisposable;
 		private bool disposed;
 		private Bitmap bitmap;
@@ -157,6 +158,7 @@ namespace System.Drawing
 			int count = iconDir.idCount;
 			if (count > 0) {
 				imageData = original.imageData;
+				iconData = original.iconData;
 				id = UInt16.MaxValue;
 
 				for (ushort i=0; i < count; i++) {
@@ -424,28 +426,6 @@ namespace System.Drawing
 			writer.Write ((offset == UInt32.MaxValue) ? ide.imageOffset : offset);
 		}
 
-		private void SaveAll (BinaryWriter writer)
-		{
-			writer.Write (iconDir.idReserved);
-			writer.Write (iconDir.idType);
-			ushort count = iconDir.idCount;
-			writer.Write (count);
-
-			for (int i=0; i < (int)count; i++) {
-				SaveIconDirEntry (writer, iconDir.idEntries [i], UInt32.MaxValue);
-			}
-
-			for (int i=0; i < (int)count; i++) {
-
-				//FIXME: HACK: 1 (out of the 8) vista type icons had additional bytes (value:0)
-				//between images. This fixes the issue, but perhaps shouldnt include in production?
-				while (writer.BaseStream.Length < iconDir.idEntries[i].imageOffset)
-					writer.Write ((byte) 0);
-
-				WriteImageData (writer, imageData [i]);
-			}
-		}
-
 		// TODO: check image not ignored (presently this method doesnt seem to be called unless width/height 
 		// refer to image)
 		private void SaveBestSingleIcon (BinaryWriter writer, int width, int height)
@@ -531,10 +511,7 @@ namespace System.Drawing
 			BinaryWriter writer = new BinaryWriter (outputStream);
 			// if we have the icon information then save from this
 			if (iconDir.idEntries != null) {
-				if ((width == -1) && (height == -1))
-					SaveAll (writer);
-				else
-					SaveBestSingleIcon (writer, width, height);
+				SaveBestSingleIcon (writer, width, height);
 			} else if (bitmap != null) {
 				// if the icon was created from a bitmap then convert it
 				SaveBitmapAsIcon (writer);
@@ -548,7 +525,10 @@ namespace System.Drawing
 				throw new NullReferenceException ("outputStream");
 
 			// save every icons available
-			Save (outputStream, -1, -1);
+			if (iconData != null)
+				outputStream.Write (iconData, 0, iconData.Length);
+			else
+				Save (outputStream, Width, Height);
 		}
 #if !MONOTOUCH
 		internal Bitmap BuildBitmapOnWin32 ()
@@ -741,7 +721,17 @@ namespace System.Drawing
 			//read the icon header
 			if (stream == null || stream.Length == 0)
 				throw new System.ArgumentException ("The argument 'stream' must be a picture that can be used as a Icon", "stream");
-			
+
+			/* Like .NET Framework, read the icon from the current position to the end, and leave the stream of the caller open. */
+			iconData = new byte [checked ((int) stream.Length)];
+			int total = 0, count;
+			while ((count = stream.Read (iconData, total, iconData.Length - total)) > 0)
+				total += count;
+			stream = new MemoryStream (iconData, false);
+
+			if (iconData.Length < 6)
+				throw new System.ArgumentException ("The argument 'stream' must be a picture that can be used as a Icon", "stream");
+
 			BinaryReader reader = new BinaryReader (stream);
 
 			//iconDir = new IconDir ();
@@ -757,6 +747,9 @@ namespace System.Drawing
 
 			if (dirEntryCount == 0)
 				throw new Win32Exception (0, "Zero directory entry count.");
+
+			if (iconData.Length < 6 + 16 * dirEntryCount)
+				throw new System.ArgumentException ("The argument 'stream' must be a picture that can be used as a Icon", "stream");
 
 			imageData = new ImageData [dirEntryCount]; 
 			iconDir.idCount = dirEntryCount; 
@@ -787,7 +780,6 @@ Console.WriteLine ("\tide.imageOffset: {0}", ide.imageOffset);
 				// Vista 256x256 icons points directly to a PNG bitmap
 				// 256x256 icons are decoded as 0x0 (width and height are encoded as BYTE)
 				// and we ignore them just like MS does (at least up to fx 2.0) 
-				// Added: storing data so it can be saved back
 				if ((ide.width == 0) && (ide.height == 0))
 					ide.ignore = true;
 				else
@@ -838,9 +830,18 @@ Console.WriteLine ("\tide.imageOffset: {0}", ide.imageOffset);
 				}
 			}
 			
+			if ((ulong) iconDir.idEntries [id].imageOffset + iconDir.idEntries [id].bytesInRes > (ulong) iconData.Length)
+				throw new System.ArgumentException ("The argument 'stream' must be a picture that can be used as a Icon", "stream");
+
 			//now read in the icon data
 			for (int j = 0; j<dirEntryCount; j++) 
 			{
+				// .NET Framework only checks the selected image
+				if (iconDir.idEntries [j].imageOffset >= iconData.Length) {
+					iconDir.idEntries [j].ignore = true;
+					imageData [j] = new IconDump () { data = new byte [0] };
+					continue;
+				}
 				// process ignored into IconDump
 				if (iconDir.idEntries [j].ignore) {
 					IconDump id = new IconDump ();
