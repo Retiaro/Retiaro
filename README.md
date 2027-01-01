@@ -16,7 +16,7 @@ The name comes from the *retiarius*, the Roman gladiator who fought with a net.
 
 ## Status
 
-**Experimental.** Version 1.0.0 is the first release. It was tried on LiberNT in virtual machines, 32-bit and 64-bit. Other systems are not a goal.
+**Experimental.** Version 1.1.0 is the latest release. It was tried on LiberNT in virtual machines, 32-bit and 64-bit. Other systems are not a goal.
 
 ## Install
 
@@ -57,6 +57,14 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 | | Use null instead of most invalid references, which used to end the application when memory was collected |
 | | Fix overflow checks between an `int32` and a native integer, and `brtrue` and `brfalse` on a floating point value |
 | | Fix a crash when a domain is unloaded during a call, and a silent exit when an assembly is loaded for reflection only and then run |
+| | Load a class when the type of one of its fields or virtual methods is missing. Only the code which uses it fails |
+| | Close the file when a `FileStream` created from a `SafeFileHandle` is closed |
+| | Give native code its own copy of the `LPWStr` and `LPTStr` strings of a structure, of a parameter passed by reference and of an array, and free them as .NET Framework does. Some of these calls used to end the application |
+| | Provide `clrjit.dll`, and compile the methods of the application through the `compileMethod` function of `getJit` when a program replaces it |
+| | Prepare methods with `RuntimeHelpers.PrepareMethod` and `PrepareDelegate`, which used to do nothing |
+| | Run explicit static constructors and module initializers before the first method of the class or module is compiled, and module initializers in each application domain |
+| Visual Basic | Build `Microsoft.VisualBasic` from the .NET Framework reference source |
+| Languages | Use the number separators, currency symbols and infinity symbols of Windows 11 |
 | COM | Pass `DBNull`, `Type.Missing` and `char` in a `VARIANT` as .NET Framework does |
 | | Use the default value of an argument that a COM caller marks as omitted |
 | | Call COM objects with `Type.InvokeMember`, `dynamic` and the late binding of Visual Basic, and list their items with `foreach` |
@@ -106,7 +114,7 @@ Retiaro starts from [Mono as used by Wine Mono](https://github.com/wine-mono/mon
 
 These are defects to fix, not choices. The main ones:
 
-- **Protected applications:** tried with test programs only, not with a real obfuscated application.
+- **Protected applications:** tried with our test programs and one real application only.
 - **WPF:** it is not in this repository. The fixes made for it are in the build files of each release.
 - **Web sign-in:** the `ClaimsPrincipalPermission` attribute is accepted but not enforced.
 - **WCF:** transactions between programs, performance counters, `UdpBinding` and MSMQ are missing.
