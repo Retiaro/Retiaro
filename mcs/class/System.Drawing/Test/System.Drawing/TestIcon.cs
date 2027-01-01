@@ -94,6 +94,57 @@ namespace MonoTests.System.Drawing {
 			Assert.AreEqual (16, newIcon.Width, "C#2b");
 		}
 
+		MemoryStream CopyToStream (int offset, int length)
+		{
+			MemoryStream stream = new MemoryStream ();
+			stream.Write (new byte [offset], 0, offset);
+			byte [] data = new byte [length < 0 ? (int) fs1.Length : length];
+			fs1.Position = 0;
+			fs1.Read (data, 0, data.Length);
+			stream.Write (data, 0, data.Length);
+			stream.Position = offset;
+			return stream;
+		}
+
+		[Test]
+		public void Constructor_Stream_LeavesStreamOpen ()
+		{
+			MemoryStream stream = CopyToStream (0, -1);
+			using (Icon i = new Icon (stream))
+				Assert.AreEqual (32, i.Width, "Width");
+			Assert.IsTrue (stream.CanWrite, "CanWrite");
+			Assert.AreEqual (stream.Length, stream.Position, "Position");
+
+			// the caller can read it again
+			stream.Position = 0;
+			Assert.AreEqual (16, new Icon (stream, 16, 16).Width, "Second read");
+		}
+
+		[Test]
+		public void Constructor_Stream_CurrentPosition ()
+		{
+			MemoryStream stream = CopyToStream (7, -1);
+			using (Icon i = new Icon (stream)) {
+				Assert.AreEqual (stream.Length, stream.Position, "Position");
+				using (Bitmap expected = icon.ToBitmap (), actual = i.ToBitmap ()) {
+					Assert.AreEqual (expected.Size, actual.Size, "Size");
+					for (int y = 0; y < expected.Height; y++)
+						for (int x = 0; x < expected.Width; x++)
+							Assert.AreEqual (expected.GetPixel (x, y), actual.GetPixel (x, y), x + "x" + y);
+				}
+			}
+		}
+
+		[Test]
+		public void Constructor_Stream_Truncated ()
+		{
+			foreach (int length in new int [] { 0, 3, 6, 20, 120 }) {
+				MemoryStream stream = CopyToStream (0, length);
+				Assert.Throws<ArgumentException> (() => new Icon (stream), length.ToString ());
+				Assert.IsTrue (stream.CanRead, length + " CanRead");
+			}
+		}
+
 		[Test]
 		public void Constructor_IconNull_Int_Int ()
 		{
@@ -373,6 +424,52 @@ namespace MonoTests.System.Drawing {
 			using (Icon icon = new Icon (filepath))
 				icon.Save (saved);
 			FileAssert.AreEqual (orig, saved, "binary comparison");
+		}
+
+		// a 32-bit image with an alpha channel, then its AND mask
+		static byte [] CreateAlphaIcon ()
+		{
+			MemoryStream stream = new MemoryStream ();
+			BinaryWriter writer = new BinaryWriter (stream);
+			writer.Write (new byte [] { 0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0 });
+			writer.Write (40 + 16 * 16 * 4 + 16 * 4);
+			writer.Write (22);
+			writer.Write (40);
+			writer.Write (16);
+			writer.Write (32);
+			writer.Write (new byte [] { 1, 0, 32, 0 });
+			writer.Write (new byte [24]);
+			for (int i = 0; i < 16 * 16; i++)
+				writer.Write (0x80336699);
+			writer.Write (new byte [16 * 4]);
+			return stream.ToArray ();
+		}
+
+		static void CheckSavedData (byte [] data, string msg)
+		{
+			using (Icon original = new Icon (new MemoryStream (data)))
+			using (Icon copy = new Icon (original, 16, 16)) {
+				foreach (Icon i in new Icon [] { original, copy }) {
+					MemoryStream saved = new MemoryStream ();
+					i.Save (saved);
+					Assert.AreEqual (data, saved.ToArray (), msg);
+					saved.Position = 0;
+					new Icon (saved).Dispose ();
+				}
+			}
+		}
+
+		[Test]
+		public void Save_SameData ()
+		{
+			foreach (string name in new string [] { "16x16x16.ico", "32x32x16.ico", "48x48x1.ico", "64x64x256.ico", "96x96x256.ico", "323511.ico" })
+				CheckSavedData (File.ReadAllBytes (TestResourceHelper.GetFullPathOfResource ("Test/System.Drawing/bitmaps/" + name)), name);
+		}
+
+		[Test]
+		public void Save_SameData_Alpha ()
+		{
+			CheckSavedData (CreateAlphaIcon (), "alpha");
 		}
 
 		[Test]
