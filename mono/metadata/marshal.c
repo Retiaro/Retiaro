@@ -5547,7 +5547,7 @@ ves_icall_System_Runtime_InteropServices_Marshal_SizeOf (MonoReflectionTypeHandl
 	guint32 align;
 	guint32 const size = (guint32)mono_marshal_type_size (type, NULL, &align, FALSE, m_class_is_unicode (klass));
 	MonoMarshalType * const info = mono_class_get_marshal_info (klass);
-	if (info && info->has_missing_types) {
+	if (info && (info->has_missing_types || info->is_recursive)) {
 		mono_error_set_argument_format (error, "t", "Type %s cannot be marshaled as an unmanaged structure.", m_class_get_name (klass));
 		return 0;
 	}
@@ -5680,7 +5680,7 @@ ves_icall_System_Runtime_InteropServices_Marshal_OffsetOf (MonoReflectionTypeHan
 	}
 
 	MonoMarshalType *info = mono_marshal_load_type_info (klass);
-	if (info->has_missing_types) {
+	if (info->has_missing_types || info->is_recursive) {
 		mono_error_set_argument_format (error, "t", "Type %s cannot be marshaled as an unmanaged structure.", m_class_get_name (klass));
 		return 0;
 	}

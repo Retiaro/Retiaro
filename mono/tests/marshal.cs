@@ -454,6 +454,44 @@ public class Tests {
 		}
 	}
 
+	static int CheckNoNativeLayout (object o) {
+		IntPtr p = AllocZeroed (256);
+		try {
+			Marshal.StructureToPtr (o, p, false);
+			return 1;
+		} catch (TypeLoadException) {
+		} finally {
+			Marshal.FreeHGlobal (p);
+		}
+		try {
+			Marshal.SizeOf (o.GetType ());
+			return 2;
+		} catch (ArgumentException) {
+		}
+		try {
+			Marshal.OffsetOf (o.GetType (), "a");
+			return 3;
+		} catch (ArgumentException) {
+		}
+		return 0;
+	}
+
+	static int test_0_no_native_layout_self_reference () {
+		return CheckNoNativeLayout (new SelfReference ());
+	}
+
+	static int test_0_no_native_layout_recursive_base () {
+		return CheckNoNativeLayout (new RecursiveBase ());
+	}
+
+	static int test_0_no_native_layout_recursive_derived () {
+		return CheckNoNativeLayout (new RecursiveDerived ());
+	}
+
+	static int test_0_no_native_layout_recursive_struct () {
+		return CheckNoNativeLayout (new InnerStruct ()) * 10 + CheckNoNativeLayout (new OuterClass ());
+	}
+
 	[DllImport ("libtest", EntryPoint="mono_test_cdecl_pointer", CallingConvention=CallingConvention.Cdecl)]
 	static extern IntPtr pass_struct_with_recursive_base (ref StructWithRecursiveBase s);
 

@@ -1147,7 +1147,7 @@ emit_struct_conv_full (MonoMethodBuilder *mb, MonoClass *klass, gboolean to_obje
 		}
 	}
 
-	if (info->has_missing_types) {
+	if (info->has_missing_types || info->is_recursive) {
 		/* The native layout is not known, even if the types can be loaded now */
 		char *class_name = mono_type_full_name (m_class_get_byval_arg (klass));
 		char *msg = g_strdup_printf ("Type %s cannot be marshaled as an unmanaged structure.", class_name);
