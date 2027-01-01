@@ -2,6 +2,8 @@
 //  <copyright file="SqlMethodAttribute.cs" company="Microsoft Corporation">
 //     Copyright (c) Microsoft Corporation. All Rights Reserved.
 //     Information Contained Herein is Proprietary and Confidential.
+//     Retiaro note: Microsoft has since published this file under the MIT license,
+//     in https://github.com/microsoft/referencesource (see LICENSE.txt).
 //  </copyright>
 // <owner current="true" primary="true">Microsoft</owner>
 // <owner current="true" primary="true">Microsoft</owner>
