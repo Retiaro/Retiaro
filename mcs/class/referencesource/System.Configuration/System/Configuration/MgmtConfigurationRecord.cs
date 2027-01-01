@@ -1471,6 +1471,24 @@ namespace System.Configuration {
             }
         }
 
+#if MONO
+        // AddMissingMachineSections adds a group that the file does not have. It only has to be
+        // written when something is declared in it.
+        private bool IsUnusedUndeclaredGroup(FactoryRecord groupRecord) {
+            if (!groupRecord.IsGroup || !groupRecord.IsUndeclared) {
+                return false;
+            }
+
+            foreach (FactoryRecord factoryRecord in _factoryRecords.Values) {
+                if (!factoryRecord.IsUndeclared && factoryRecord.Group == groupRecord.ConfigKey) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+#endif
+
         // Gather all the updates to the configuration section declarations.
         private SectionUpdates GetConfigDeclarationUpdates(ConfigurationSaveMode saveMode, bool forceUpdateAll) {
             if (IsLocationConfig)
@@ -1535,6 +1553,12 @@ namespace System.Configuration {
                         // LookupSectionGroup will return an object only if the group has been accessed
                         ConfigurationSectionGroup configSectionGroup = LookupSectionGroup(factoryRecord.ConfigKey);
 
+#if MONO
+                        if (IsUnusedUndeclaredGroup(factoryRecord)) {
+                            continue;
+                        }
+#endif
+
                         if (!factoryRecord.HasFile) {
                             // Not in the file, so it means the group is added programmatically.
                             addGroupUpdate = true;
@@ -1566,7 +1590,9 @@ namespace System.Configuration {
                                 }
                             }
 
+#if !MONO
                             Debug.Assert(!factoryRecord.IsUndeclared, "!factoryRecord.IsUndeclared");
+#endif
                             Debug.Assert(!IsImplicitSection(factoryRecord.ConfigKey), "We should never write out an implicit section");
 
                             DeclarationUpdate update = new DeclarationUpdate(factoryRecord.ConfigKey, !factoryRecord.HasFile, updatedXml);
@@ -1900,6 +1926,16 @@ namespace System.Configuration {
         private void UpdateRecords() {
             if (_factoryRecords != null) {
                 foreach (FactoryRecord factoryRecord in _factoryRecords.Values) {
+#if MONO
+                    if (IsUnusedUndeclaredGroup(factoryRecord)) {
+                        continue;
+                    }
+
+                    if (factoryRecord.IsGroup) {
+                        factoryRecord.IsUndeclared = false;
+                    }
+#endif
+
                     // Update stream information
                     if (String.IsNullOrEmpty(factoryRecord.Filename)) {
                         factoryRecord.Filename = ConfigStreamInfo.StreamName;
