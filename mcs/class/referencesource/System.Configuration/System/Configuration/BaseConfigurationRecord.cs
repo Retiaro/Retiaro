@@ -2425,11 +2425,17 @@ namespace System.Configuration {
                         string typeName = null;
                         ConfigurationAllowDefinition    allowDefinition     = ConfigurationAllowDefinition.Everywhere;
                         ConfigurationAllowExeDefinition allowExeDefinition  = ConfigurationAllowExeDefinition.MachineToApplication;
+#if MONO
+                        bool gotAllowExeDefinition = false;
+#endif
                         OverrideModeSetting             overrideModeDefault = OverrideModeSetting.SectionDefault;
                         bool allowLocation = true;
                         bool restartOnExternalChanges = true;
                         bool requirePermission = true;
                         bool gotType = false;
+#if MONO
+                        bool machineConfig = IsMachineConfig;
+#endif
 
                         // parse section attributes
                         int lineNumber = xmlUtil.Reader.LineNumber;
@@ -2437,7 +2443,11 @@ namespace System.Configuration {
                             switch (xmlUtil.Reader.Name) {
                                 case KEYWORD_SECTION_NAME:
                                     tagName = xmlUtil.Reader.Value;
+#if MONO
+                                    VerifySectionName(tagName, xmlUtil, ExceptionAction.Local, machineConfig, true);
+#else
                                     VerifySectionName(tagName, xmlUtil, ExceptionAction.Local, false, true);
+#endif
                                     break;
 
                                 case KEYWORD_SECTION_TYPE:
@@ -2453,6 +2463,9 @@ namespace System.Configuration {
                                 case KEYWORD_SECTION_ALLOWEXEDEFINITION:
                                     try {
                                         allowExeDefinition = AllowExeDefinitionToEnum(xmlUtil.Reader.Value, xmlUtil);
+#if MONO
+                                        gotAllowExeDefinition = true;
+#endif
                                     }
                                     catch (ConfigurationException ce) {
                                         xmlUtil.SchemaErrors.AddError(ce, ExceptionAction.Local);
@@ -2516,6 +2529,11 @@ namespace System.Configuration {
                             //
                             xmlUtil.SchemaErrors.RetrieveAndResetLocalErrors(true);
                         }
+#if MONO
+                        else if (machineConfig && IsImplicitSection(tagName)) {
+                            xmlUtil.SchemaErrors.RetrieveAndResetLocalErrors(true);
+                        }
+#endif
                         else {
                             // Verify that the Type attribute was present.
                             // Note that 'typeName' will be null if the attribute was present
@@ -2523,6 +2541,24 @@ namespace System.Configuration {
                             if (!gotType) {
                                 xmlUtil.AddErrorRequiredAttribute(KEYWORD_SECTION_TYPE, ExceptionAction.Local);
                             }
+
+#if MONO
+                            // The machine.config of older versions names the handler of .NET Framework 1.1,
+                            // but System.dll expects the section of the later versions.
+                            const string oldHandler = "System.Diagnostics.DiagnosticsConfigurationHandler,";
+                            if (machineConfig && tagName == "system.diagnostics" && typeName != null && typeName.StartsWith(oldHandler, StringComparison.Ordinal)) {
+                                typeName = "System.Diagnostics.SystemDiagnosticsSection," + typeName.Substring(oldHandler.Length);
+                            }
+
+                            if (parentConfigKey == "userSettings" && !gotAllowExeDefinition
+                                && typeName != null && typeName.StartsWith("System.Configuration.ClientSettingsSection,", StringComparison.Ordinal)
+                                && !IsDefinitionAllowed(ConfigurationAllowDefinition.Everywhere, allowExeDefinition)) {
+                                FactoryRecord declared = _parent.FindFactoryRecord(CombineConfigKey(parentConfigKey, tagName), true);
+                                if (declared == null || declared.AllowExeDefinition == ConfigurationAllowExeDefinition.MachineToLocalUser) {
+                                    allowExeDefinition = ConfigurationAllowExeDefinition.MachineToLocalUser;
+                                }
+                            }
+#endif
 
                             // Disallow names starting with "config" unless it is the special configBuilders section.
                             if (StringUtil.StartsWith(tagName, "config")) {

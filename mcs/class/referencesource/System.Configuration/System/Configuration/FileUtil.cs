@@ -20,6 +20,20 @@ namespace System.Configuration {
         // If trueOnError is set, then return true if we cannot confirm that the file does NOT exist.
         //
         internal static bool FileExists(string filename, bool trueOnError) {
+#if MONO
+            try {
+                return (File.GetAttributes(filename) & FileAttributes.Directory) == 0;
+            }
+            catch (FileNotFoundException) {
+                return false;
+            }
+            catch (DirectoryNotFoundException) {
+                return false;
+            }
+            catch {
+                return trueOnError;
+            }
+#else
             UnsafeNativeMethods.WIN32_FILE_ATTRIBUTE_DATA data;
             bool ok = UnsafeNativeMethods.GetFileAttributesEx(filename, UnsafeNativeMethods.GetFileExInfoStandard, out data);
             if (ok) {
@@ -41,6 +55,7 @@ namespace System.Configuration {
                     }
                 }
             }
+#endif
         }
     }
 }

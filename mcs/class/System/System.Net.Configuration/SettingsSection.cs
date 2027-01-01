@@ -73,6 +73,18 @@ namespace System.Net.Configuration
 		{
 		}
 
+		internal static void EnsureConfigLoaded ()
+		{
+			try {
+				object o = AuthenticationManager.RegisteredModules;
+				o = System.Net.ServicePointManager.DefaultConnectionLimit;
+				o = System.Net.ServicePointManager.Expect100Continue;
+				o = WebRequest.PrefixList;
+				o = WebRequest.InternalDefaultWebProxy;
+			} catch {
+			}
+		}
+
 		#endregion // Constructors
 
 		#region Properties

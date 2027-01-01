@@ -60,7 +60,7 @@ namespace System.Web.Security
 				return;
 
 			HttpRequest req = context.Request;
-			AuthorizationSection config = (AuthorizationSection) WebConfigurationManager.GetSection ("system.web/authorization", req.Path, context);
+			AuthorizationSection config = (AuthorizationSection) WebConfigurationManager.GetSection ("system.web/authorization", req.Path);
 			if (!config.IsValidUser (context.User, req.HttpMethod)) {
 				HttpException e = new HttpException (401, "Unauthorized");
 				HttpResponse response = context.Response;

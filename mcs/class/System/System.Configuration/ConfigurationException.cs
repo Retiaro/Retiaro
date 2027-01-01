@@ -31,6 +31,9 @@
 using System;
 using System.Globalization;
 using System.Runtime.Serialization;
+#if CONFIGURATION_DEP
+using System.Configuration.Internal;
+#endif
 
 #if (XML_DEP)
 using System.Xml;
@@ -146,6 +149,10 @@ namespace System.Configuration
 		[Obsolete ("This class is obsolete.  Use System.Configuration.ConfigurationErrorsException")]
 		public static string GetXmlNodeFilename (XmlNode node)
 		{
+#if CONFIGURATION_DEP
+			if (node is IConfigErrorInfo)
+				return ((IConfigErrorInfo) node).Filename;
+#endif
 			if (!(node is IConfigXmlNode))
 				return String.Empty;
 
@@ -155,6 +162,10 @@ namespace System.Configuration
 		[Obsolete ("This class is obsolete.  Use System.Configuration.ConfigurationErrorsException")]
 		public static int GetXmlNodeLineNumber (XmlNode node)
 		{
+#if CONFIGURATION_DEP
+			if (node is IConfigErrorInfo)
+				return ((IConfigErrorInfo) node).LineNumber;
+#endif
 			if (!(node is IConfigXmlNode))
 				return 0;
 

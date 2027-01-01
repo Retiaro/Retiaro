@@ -35,6 +35,7 @@ using System.Configuration;
 using _Configuration = System.Configuration.Configuration;
 using System.IO;
 using System.Web.Configuration;
+using System.Web.Hosting;
 using System.Web;
 using System.Web.Security;
 using MonoTests.SystemWeb.Framework;
@@ -224,6 +225,104 @@ namespace MonoTests.System.Web.Configuration {
 		{
 			WebTest t = new WebTest ("CustomSectionEmptyCollection.aspx");
 			t.Run ();
+		}
+
+		[Test]
+		public void HostedPaths ()
+		{
+			new WebTest (PageInvoker.CreateOnLoad (CheckHostedPaths)).Run ();
+		}
+
+		public static void CheckHostedPaths (Page page)
+		{
+			object section = WebConfigurationManager.GetSection ("system.web/authorization", HttpRuntime.AppDomainAppVirtualPath);
+			foreach (string path in new string [] { "~", "~/", "/", "/other" })
+				Assert.AreSame (section, WebConfigurationManager.GetSection ("system.web/authorization", path), path);
+
+			string file = Path.Combine (HttpRuntime.AppDomainAppPath, "web.config");
+			Assert.IsTrue (String.Equals (file, WebConfigurationManager.OpenWebConfiguration ("~/").FilePath, StringComparison.OrdinalIgnoreCase), "open ~/");
+		}
+
+		public class LocationHost : MarshalByRefObject
+		{
+			public string FirstRule (string path)
+			{
+				return ((AuthorizationSection) WebConfigurationManager.GetSection ("system.web/authorization", path)).Rules [0].Action.ToString ();
+			}
+
+			public void Stop ()
+			{
+				HttpRuntime.UnloadAppDomain ();
+			}
+		}
+
+		[Test]
+		public void HostedLocation ()
+		{
+			const string deny = "<system.web><authorization><deny users=\"*\"/></authorization></system.web>";
+			string directory = Path.Combine (Path.GetTempPath (), Guid.NewGuid ().ToString ("N"));
+			string bin = Path.Combine (directory, "bin");
+			Directory.CreateDirectory (bin);
+			Directory.CreateDirectory (Path.Combine (directory, "secret"));
+			foreach (string file in Directory.GetFiles (Path.GetDirectoryName (typeof (LocationHost).Assembly.Location), "*.dll"))
+				File.Copy (file, Path.Combine (bin, Path.GetFileName (file)));
+			File.WriteAllText (Path.Combine (directory, "web.config"), "<configuration><location path=\"admin\">" + deny + "</location><location path=\"one.aspx\">" + deny + "</location></configuration>");
+			File.WriteAllText (Path.Combine (directory, "secret", "web.config"), "<configuration>" + deny + "</configuration>");
+
+			var host = (LocationHost) ApplicationHost.CreateApplicationHost (typeof (LocationHost), "/app", directory);
+			try {
+				foreach (string path in new string [] { "/app/admin", "/app/admin/a.aspx", "/app/ADMIN/a.aspx", "/APP/Admin/sub/a.aspx", "/app//admin/a.aspx", "/app/./admin/a.aspx", "/app/other/../admin/a.aspx", "/app/admin\\a.aspx", "/app/one.aspx", "/app/secret/a.aspx", "/app/./secret/a.aspx" })
+					Assert.AreEqual ("Deny", host.FirstRule (path), path);
+				foreach (string path in new string [] { "/app", "/app/a.aspx", "/app/administrator/a.aspx", "/app/admin/../a.aspx" })
+					Assert.AreEqual ("Allow", host.FirstRule (path), path);
+			} finally {
+				host.Stop ();
+			}
+		}
+
+		static _Configuration OpenMapped (string virtualPath, bool application, string config)
+		{
+			string directory = Path.Combine (Path.GetTempPath (), Guid.NewGuid ().ToString ("N"));
+			Directory.CreateDirectory (Path.Combine (directory, "sub"));
+			try {
+				File.WriteAllText (Path.Combine (directory, "web.config"), config);
+				var map = new WebConfigurationFileMap ();
+				map.VirtualDirectories.Add ("/other", new VirtualDirectoryMapping (Path.GetTempPath (), true));
+				map.VirtualDirectories.Add ("/app", new VirtualDirectoryMapping (directory, application));
+				var mapped = WebConfigurationManager.OpenMappedWebConfiguration (map, virtualPath);
+				mapped.GetSection ("system.web/authorization");
+				mapped.GetSection ("system.web/authentication");
+				return mapped;
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		const string MappedConfig = "<configuration><appSettings><add key=\"a\" value=\"b\"/></appSettings><system.web><authentication mode=\"Forms\"/><authorization><deny users=\"?\"/></authorization></system.web></configuration>";
+
+		[TestCase ("/app")]
+		[TestCase ("/app/")]
+		[TestCase ("/app/sub")]
+		public void OpenMappedApplication (string virtualPath)
+		{
+			_Configuration mapped = OpenMapped (virtualPath, true, MappedConfig);
+			Assert.AreEqual ("b", mapped.AppSettings.Settings ["a"].Value, "#1");
+			Assert.AreEqual (AuthenticationMode.Forms, ((AuthenticationSection) mapped.GetSection ("system.web/authentication")).Mode, "#2");
+			Assert.AreEqual (2, ((AuthorizationSection) mapped.GetSection ("system.web/authorization")).Rules.Count, "#3");
+		}
+
+		[Test]
+		public void OpenMappedDirectory ()
+		{
+			var error = Assert.Throws<ConfigurationErrorsException> (() => OpenMapped ("/app", false, MappedConfig));
+			Assert.IsTrue (error.Message.Contains ("beyond application level"));
+		}
+
+		[TestCase ("/")]
+		[TestCase ("/none")]
+		public void OpenUnmappedPath (string virtualPath)
+		{
+			Assert.Throws<ArgumentOutOfRangeException> (() => OpenMapped (virtualPath, true, MappedConfig));
 		}
 	}
 }

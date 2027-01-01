@@ -114,6 +114,15 @@ namespace System.Configuration.Internal {
             DateTime utcCreationTime = DateTime.MinValue;
             DateTime utcLastWriteTime = DateTime.MinValue;
 
+#if MONO
+            if (FileUtil.FileExists(streamName, false)) {
+                FileInfo info = new FileInfo(streamName);
+                exists = true;
+                fileSize = info.Length;
+                utcCreationTime = info.CreationTimeUtc;
+                utcLastWriteTime = info.LastWriteTimeUtc;
+            }
+#else
             UnsafeNativeMethods.WIN32_FILE_ATTRIBUTE_DATA data;
             if (    UnsafeNativeMethods.GetFileAttributesEx(streamName, UnsafeNativeMethods.GetFileExInfoStandard, out data) &&
                     (data.fileAttributes & (int) FileAttributes.Directory) == 0) {
@@ -122,6 +131,7 @@ namespace System.Configuration.Internal {
                 utcCreationTime   = DateTime.FromFileTimeUtc(((long)data.ftCreationTimeHigh) << 32 | (long)data.ftCreationTimeLow);
                 utcLastWriteTime  = DateTime.FromFileTimeUtc(((long)data.ftLastWriteTimeHigh) << 32 | (long)data.ftLastWriteTimeLow);
             }
+#endif
 
             return new FileVersion(exists, fileSize, utcCreationTime, utcLastWriteTime);
         }
